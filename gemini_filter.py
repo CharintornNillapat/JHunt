@@ -16,6 +16,11 @@ from google import genai
 from google.genai import types
 from pydantic import BaseModel, Field
 
+from src.extractor.anthropic_client import (
+    AnthropicClient,
+    get_anthropic_model,
+    get_llm_provider,
+)
 from src.extractor.gemini_client import DEFAULT_MODEL, REQUEST_TIMEOUT_MS
 
 logger = logging.getLogger(__name__)
@@ -98,6 +103,25 @@ def _call_gemini(
     return None
 
 
+def _call_anthropic(
+    client: AnthropicClient,
+    batch_payload: List[Dict[str, Any]],
+    model: str,
+) -> Optional[List[JobVerdict]]:
+    """Scores one batch using AnthropicClient tool_use. Returns parsed verdicts or None on failure."""
+    try:
+        return client.generate_structured(
+            user_prompt=json.dumps(batch_payload, ensure_ascii=False, indent=1),
+            system_instruction=PROMPT_HEADER,
+            schema=list[JobVerdict],
+            tool_name="score_jobs",
+            temperature=0.0,
+        )
+    except Exception as e:
+        logger.warning(f"[AnthropicFilter] Batch scoring failed ({e}); failing open.")
+    return None
+
+
 def filter_semantically(jobs: List[Dict[str, Any]], config: Dict[str, Any]) -> List[Dict[str, Any]]:
     """
     Drops jobs judged irrelevant to a junior software engineer.
@@ -106,21 +130,33 @@ def filter_semantically(jobs: List[Dict[str, Any]], config: Dict[str, Any]) -> L
     if not config.get("gemini_enabled", False) or not jobs:
         return jobs
 
-    api_key = (config.get("gemini_api_key") or os.getenv("GEMINI_API_KEY") or "").strip()
-    if not api_key:
-        logger.info("[GeminiFilter] GEMINI_API_KEY not set; skipping semantic filter (all jobs kept).")
-        return jobs
-
-    model = (config.get("gemini_model") or DEFAULT_MODEL).strip()
-    client = genai.Client(
-        api_key=api_key,
-        http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
-    )
+    provider = get_llm_provider(config.get("llm_provider"))
+    if provider == "anthropic":
+        api_key = (config.get("anthropic_api_key") or os.getenv("ANTHROPIC_API_KEY") or "").strip()
+        if not api_key:
+            logger.info("[AnthropicFilter] ANTHROPIC_API_KEY not set; skipping semantic filter (all jobs kept).")
+            return jobs
+        model = get_anthropic_model(explicit_model=config.get("anthropic_model"))
+        client = AnthropicClient(api_key=api_key, model=model, rate_limit_delay=0.0)
+        tag = "Anthropic"
+        score_batch = lambda payload: _call_anthropic(client, payload, model)
+    else:
+        api_key = (config.get("gemini_api_key") or os.getenv("GEMINI_API_KEY") or "").strip()
+        if not api_key:
+            logger.info("[GeminiFilter] GEMINI_API_KEY not set; skipping semantic filter (all jobs kept).")
+            return jobs
+        model = (config.get("gemini_model") or DEFAULT_MODEL).strip()
+        client = genai.Client(
+            api_key=api_key,
+            http_options=types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
+        )
+        tag = "Gemini"
+        score_batch = lambda payload: _call_gemini(client, payload, model)
 
     keep_flags = {i: True for i in range(len(jobs))}
     judged = 0
     batches = [jobs[i:i + BATCH_SIZE] for i in range(0, len(jobs), BATCH_SIZE)]
-    print(f"[Gemini] Scoring {len(jobs)} job(s) with {model} in {len(batches)} batch(es)...")
+    print(f"[{tag}] Scoring {len(jobs)} job(s) with {model} in {len(batches)} batch(es)...")
 
     for batch_num, batch in enumerate(batches):
         offset = batch_num * BATCH_SIZE
@@ -128,10 +164,10 @@ def filter_semantically(jobs: List[Dict[str, Any]], config: Dict[str, Any]) -> L
             time.sleep(BATCH_DELAY)
 
         payload = [_job_payload(offset + i, job) for i, job in enumerate(batch)]
-        verdicts = _call_gemini(client, payload, model)
+        verdicts = score_batch(payload)
 
         if verdicts is None:
-            print(f"[Gemini] Batch {batch_num + 1}/{len(batches)} failed: keeping all jobs in it.")
+            print(f"[{tag}] Batch {batch_num + 1}/{len(batches)} failed: keeping all jobs in it.")
             continue
 
         for v in verdicts:
@@ -145,11 +181,11 @@ def filter_semantically(jobs: List[Dict[str, Any]], config: Dict[str, Any]) -> L
 
             if not keep:
                 reason = v.reason.strip() or "no reason given"
-                print(f"[Gemini] Excluded (score {v.score}): {jobs[idx].get('title', '?')}: {reason}")
+                print(f"[{tag}] Excluded (score {v.score}): {jobs[idx].get('title', '?')}: {reason}")
 
     kept = [job for i, job in enumerate(jobs) if keep_flags[i]]
     unjudged = len(jobs) - judged
     if unjudged:
-        print(f"[Gemini] {unjudged} job(s) were not judged: kept by default.")
-    print(f"[Gemini] Kept {len(kept)}/{len(jobs)} job(s).")
+        print(f"[{tag}] {unjudged} job(s) were not judged: kept by default.")
+    print(f"[{tag}] Kept {len(kept)}/{len(jobs)} job(s).")
     return kept

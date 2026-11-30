@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from google.genai import types
 
-from src.extractor.gemini_client import BaseGeminiService, DailyQuotaExhaustedError
+from src.extractor.anthropic_client import get_anthropic_model, get_llm_provider
+from src.extractor.gemini_client import _UNSET, BaseGeminiService, DailyQuotaExhaustedError
 from src.extractor.schemas import FailureMode, ProjectIdeaSpec
 from src.storage.schema import canonicalize_skill_name
 
@@ -387,6 +388,34 @@ FALLBACK_TITLES = frozenset(
 class IdeationEngine(BaseGeminiService):
     """Generates one scoped ProjectIdeaSpec per role from its dominant market stack."""
 
+    def __init__(
+        self,
+        api_key: Any = _UNSET,
+        model: Optional[str] = None,
+        rate_limit_delay: float = 4.0,
+        client: Any = _UNSET,
+        model_name: Optional[str] = None,
+        provider: Optional[str] = None,
+        anthropic_api_key: Any = _UNSET,
+        anthropic_model: Optional[str] = None,
+        anthropic_client: Any = _UNSET,
+    ):
+        resolved_provider = get_llm_provider(provider)
+        resolved_anth_model = anthropic_model
+        if resolved_provider == "anthropic" and not (resolved_anth_model or "").strip():
+            resolved_anth_model = get_anthropic_model(task="ideation")
+        super().__init__(
+            api_key=api_key,
+            model=model,
+            rate_limit_delay=rate_limit_delay,
+            client=client,
+            model_name=model_name,
+            provider=resolved_provider,
+            anthropic_api_key=anthropic_api_key,
+            anthropic_model=resolved_anth_model,
+            anthropic_client=anthropic_client,
+        )
+
     @staticmethod
     def is_fallback(spec: ProjectIdeaSpec) -> bool:
         """True when the spec is a curated offline archetype rather than a model-generated one."""
@@ -405,7 +434,7 @@ class IdeationEngine(BaseGeminiService):
         unconfigured or unavailable (check with `is_fallback`).
         """
         if not self.client:
-            logger.warning("[IdeationEngine] No Gemini API client configured; using curated archetype spec.")
+            logger.warning(f"[IdeationEngine] No {self.provider} API client configured; using curated archetype spec.")
             return self._build_fallback_spec(target_role, tech_stack, domain_hint)
 
         domain_clause = f"Business domain: {domain_hint}." if domain_hint else "Pick a fresh Thailand business domain where the problem genuinely occurs."

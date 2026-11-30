@@ -32,6 +32,7 @@ from src.models import RawJob
 from src.scrapers import get_active_scrapers
 from src.analyzer.cluster_analyzer import ClusterAnalyzer
 from src.analyzer.role_classifier import StandardRole
+from src.extractor.anthropic_client import get_anthropic_model, get_llm_provider
 from src.extractor.llm_extractor import GeminiExtractor, process_unprocessed_jobs
 from src.generator.ideation_engine import IdeationEngine
 from src.generator.markdown_exporter import MarkdownExporter
@@ -88,6 +89,10 @@ def get_config() -> dict:
         "gemini_enabled": _bool_env("GEMINI_ENABLED", False),
         "gemini_api_key": (os.getenv("GEMINI_API_KEY") or "").strip(),
         "gemini_model": gemini_model,
+        "llm_provider": get_llm_provider(),
+        "anthropic_api_key": (os.getenv("ANTHROPIC_API_KEY") or "").strip(),
+        "anthropic_model": get_anthropic_model(),
+        "anthropic_ideation_model": get_anthropic_model(task="ideation"),
         "export_dir": os.getenv("EXPORT_DIR"),
     }
 
@@ -307,6 +312,9 @@ def run_analyze_pipeline(
         engine = IdeationEngine(
             api_key=config.get("gemini_api_key"),
             model=config.get("gemini_model"),
+            provider=config.get("llm_provider"),
+            anthropic_api_key=config.get("anthropic_api_key"),
+            anthropic_model=config.get("anthropic_ideation_model"),
         )
         exporter = MarkdownExporter(export_dir=config.get("export_dir"), storage=active_storage)
         existing_titles, existing_domains = _existing_blueprint_context(active_storage)
@@ -412,6 +420,9 @@ def run_full_pipeline(
         extractor = GeminiExtractor(
             api_key=config.get("gemini_api_key"),
             model=config.get("gemini_model"),
+            provider=config.get("llm_provider"),
+            anthropic_api_key=config.get("anthropic_api_key"),
+            anthropic_model=config.get("anthropic_model"),
         )
         extracted_count = process_unprocessed_jobs(
             storage=active_storage,
@@ -437,6 +448,9 @@ def run_full_pipeline(
         engine = IdeationEngine(
             api_key=config.get("gemini_api_key"),
             model=config.get("gemini_model"),
+            provider=config.get("llm_provider"),
+            anthropic_api_key=config.get("anthropic_api_key"),
+            anthropic_model=config.get("anthropic_ideation_model"),
         )
         exporter = MarkdownExporter(export_dir=config.get("export_dir"), storage=active_storage)
         existing_titles, existing_domains = _existing_blueprint_context(active_storage)

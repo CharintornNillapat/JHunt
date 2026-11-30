@@ -17,6 +17,12 @@ from google import genai
 from google.genai import types
 from pydantic import TypeAdapter, ValidationError
 
+from src.extractor.anthropic_client import (
+    AnthropicClient,
+    get_anthropic_model,
+    get_llm_provider,
+)
+
 try:
     import httpx
 except ImportError:
@@ -203,7 +209,12 @@ class BaseGeminiService:
         rate_limit_delay: float = DEFAULT_RATE_LIMIT_DELAY,
         client: Any = _UNSET,
         model_name: Optional[str] = None,
+        provider: Optional[str] = None,
+        anthropic_api_key: Any = _UNSET,
+        anthropic_model: Optional[str] = None,
+        anthropic_client: Any = _UNSET,
     ):
+        self.provider = get_llm_provider(provider)
         if api_key is _UNSET:
             self.api_key = (os.getenv("GEMINI_API_KEY") or "").strip()
         else:
@@ -219,6 +230,23 @@ class BaseGeminiService:
 
         if client is not _UNSET:
             self.client = client
+        elif self.provider == "anthropic":
+            if anthropic_api_key is _UNSET:
+                anth_key = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+            else:
+                anth_key = (anthropic_api_key or "").strip()
+            resolved_anth_model = (anthropic_model or "").strip() or get_anthropic_model()
+            self.model = self.model_name = resolved_anth_model
+            if anthropic_client is not _UNSET:
+                self.client = anthropic_client
+            elif anth_key:
+                self.client = AnthropicClient(
+                    api_key=anth_key,
+                    model=resolved_anth_model,
+                    rate_limit_delay=rate_limit_delay,
+                )
+            else:
+                self.client = None
         elif self.api_key:
             self.client = genai.Client(
                 api_key=self.api_key,
@@ -246,8 +274,20 @@ class BaseGeminiService:
         """
         adapter = TypeAdapter(schema)
         if not self.client:
-            logger.warning(f"[{type(self).__name__}] No client configured; skipping generation.")
+            logger.warning(f"[{type(self).__name__}] No {self.provider} client configured; skipping generation.")
             return None
+
+        if self.provider == "anthropic" and hasattr(self.client, "generate_structured"):
+            temp_val = getattr(config, "temperature", 0.1)
+            temperature = temp_val if temp_val is not None else 0.1
+            system_instruction = getattr(config, "system_instruction", "") or ""
+            return self.client.generate_structured(
+                user_prompt=contents,
+                system_instruction=system_instruction,
+                schema=schema,
+                tool_name=f"emit_{type(self).__name__.lower()}",
+                temperature=temperature,
+            )
 
         if self._consecutive_failures >= CIRCUIT_BREAK_AFTER:
             raise DailyQuotaExhaustedError(
