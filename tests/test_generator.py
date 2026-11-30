@@ -237,6 +237,37 @@ class TestMarkdownExporterAndTemplate(unittest.TestCase):
         self.assertIn("4. Deploy thin slice locally", rendered)
 
 
+    def test_is_duplicate_blueprint_title_catches_normalized_and_fuzzy_variants(self):
+        from src.generator.markdown_exporter import is_duplicate_blueprint_title
+
+        self.assertTrue(
+            is_duplicate_blueprint_title(
+                "The PromptPay Webhook Processor System",
+                ["PromptPay Webhook Processor"],
+            )
+        )
+        self.assertFalse(
+            is_duplicate_blueprint_title(
+                "Thai Clinic Appointment Queue",
+                ["PromptPay Webhook Processor"],
+            )
+        )
+
+    def test_export_skips_fuzzy_duplicate_llm_blueprint_when_skip_if_saved_true(self):
+        self.db.record_generated_project(
+            title="Thai Clinic Appointment Queue",
+            role="Backend Engineer",
+            domain="Healthcare",
+            tech_stack=["Python"],
+            provenance="llm",
+        )
+        fuzzy_spec = make_spec(title="Thai Clinic Appointment Queue System")
+        result = self.exporter.export(spec=fuzzy_spec, target_role="Backend Engineer", skip_if_saved=True)
+
+        self.assertIsNone(result)
+        self.assertEqual(len(self.db.get_generated_projects(limit=20)), 1)
+
+
 class TestIdeationEngine(unittest.TestCase):
     def setUp(self):
         self.mock_client = MagicMock()
@@ -382,6 +413,52 @@ class TestIdeationEngine(unittest.TestCase):
             result.target_tech_stack,
             ["Python", "PostgreSQL", "FastAPI", "Docker"]
         )
+
+
+    def test_clean_target_tech_stack_canonicalizes_aliases_and_removes_baseline_tools(self):
+        from src.generator.ideation_engine import clean_target_tech_stack
+
+        cleaned = clean_target_tech_stack(
+            ["Python 3.12", "MS SQL Server", "Microsoft SQL Server", "Git", "PostgreSQL 16", "Docker"]
+        )
+        self.assertEqual(cleaned, ["Python", "SQL Server", "PostgreSQL", "Docker"])
+
+    def test_ideation_engine_includes_existing_titles_and_domains_and_uses_diverse_temperature(self):
+        from src.generator.ideation_engine import IDEATION_SYSTEM_INSTRUCTION
+
+        mock_resp = MagicMock()
+        mock_resp.parsed = make_spec(title="BTS Crowding Reporter", difficulty="Beginner")
+        self.mock_client.models.generate_content.return_value = mock_resp
+
+        self.engine.generate_project_spec(
+            target_role="Backend Engineer",
+            tech_stack=["Python", "FastAPI"],
+            existing_titles=["PromptPay Webhook Processor"],
+            existing_domains=["FinTech"],
+        )
+
+        call_kwargs = self.mock_client.models.generate_content.call_args.kwargs
+        self.assertIn("PromptPay Webhook Processor", call_kwargs["contents"])
+        self.assertIn("FinTech", call_kwargs["contents"])
+        self.assertGreaterEqual(call_kwargs["config"].temperature, 0.6)
+        self.assertTrue("0-2" in IDEATION_SYSTEM_INSTRUCTION or "junior" in IDEATION_SYSTEM_INSTRUCTION.lower())
+
+    def test_fallback_archetypes_cover_all_six_rotation_roles(self):
+        offline = IdeationEngine(client=None)
+        roles = [
+            "Backend Engineer",
+            "Frontend Engineer",
+            "Fullstack Engineer",
+            "Data Engineer / Data Analyst",
+            "AI / ML / Computer Vision Engineer",
+            "DevOps / Cloud / Platform Engineer",
+        ]
+        titles = []
+        for role in roles:
+            spec = offline.generate_project_spec(target_role=role, tech_stack=[])
+            self.assertIn(spec.title, FALLBACK_TITLES)
+            titles.append(spec.title)
+        self.assertEqual(len(set(titles)), 6)
 
 
 class TestGeneratorOrchestrator(unittest.TestCase):

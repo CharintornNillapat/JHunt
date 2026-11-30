@@ -129,7 +129,7 @@ KNOWN_CLOUDS = frozenset([
 ])
 KNOWN_DBS = frozenset([
     "postgresql", "redis", "mongodb", "mysql", "kafka", "elasticsearch", "sqlite",
-    "dynamodb", "rabbitmq"
+    "dynamodb", "rabbitmq", "sql server", "bigquery"
 ])
 KNOWN_FWS = frozenset([
     "fastapi", "react", "next.js", "django", "spring boot", "express", "vue",
@@ -138,7 +138,7 @@ KNOWN_FWS = frozenset([
 
 
 def canonicalize_skill_name(raw: str) -> str:
-    """Canonicalize a skill name with version suffix stripping."""
+    """Canonicalize a skill name with version suffix stripping and alias merging."""
     cleaned = re.sub(r"\s+v?\d+(?:\.\d+)*$", "", raw.strip()).strip()
     lower = cleaned.lower()
     if lower in ("golang", "go"):
@@ -147,6 +147,34 @@ def canonicalize_skill_name(raw: str) -> str:
         return "Node.js"
     if lower in ("postgres", "postgresql") or lower.startswith("postgres ") or lower.startswith("postgresql "):
         return "PostgreSQL"
+    if lower in ("ms sql", "ms sql server", "mssql", "microsoft sql server", "sql server"):
+        return "SQL Server"
+    if lower in ("mysql", "my sql"):
+        return "MySQL"
+    if lower in ("nosql", "no sql"):
+        return "NoSQL"
+    if lower in ("rest", "rest api", "restful", "restful api"):
+        return "REST API"
+    if lower == "graphql":
+        return "GraphQL"
+    if lower in ("ci/cd", "cicd", "ci cd"):
+        return "CI/CD"
+    if lower in ("csharp", "c#"):
+        return "C#"
+    if lower in ("dotnet", ".net", ".net core", "asp.net", "asp.net core"):
+        return ".NET"
+    if lower in ("springboot", "spring boot"):
+        return "Spring Boot"
+    if lower in ("nestjs", "nest.js"):
+        return "NestJS"
+    if lower in ("expressjs", "express.js", "express"):
+        return "Express"
+    if lower == "github actions":
+        return "GitHub Actions"
+    if lower in ("powerbi", "power bi"):
+        return "Power BI"
+    if lower in ("bigquery", "google bigquery"):
+        return "BigQuery"
     if lower in ("k8s", "kubernetes"):
         return "Kubernetes"
     if lower in ("ts", "typescript"):
@@ -223,12 +251,17 @@ def aggregate_skill_stats(records: List[Dict[str, Any]]) -> List[Dict[str, Any]]
     THB salaries with min_salary and max_salary contribute to salary_count and avg_salary_thb.
     """
     from collections import defaultdict
+    from src.extractor.seniority import is_excluded_experience_level, is_senior_title
 
     job_counts = defaultdict(int)
     salary_midpoints = defaultdict(list)
     skill_categories = {}
 
     for row in records:
+        if is_excluded_experience_level(row.get("experience_level")):
+            continue
+        if is_senior_title(str(row.get("title") or "")) is not None:
+            continue
         job_skills: Dict[str, str] = {}  # canonical_name -> category
 
         def add_tokens(tokens: List[str], default_cat: Optional[str] = None):

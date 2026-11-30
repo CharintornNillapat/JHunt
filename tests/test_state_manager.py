@@ -157,5 +157,53 @@ class TestStateManagerMigration(unittest.TestCase):
         self.assertFalse(sm.is_new("jobsdb_95104887"))
 
 
+class TestSeniorityFiltering(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.state = StateManager(state_file=str(Path(self.temp_dir.name) / "seen.json"))
+
+    def tearDown(self):
+        self.temp_dir.cleanup()
+
+    def test_filter_by_seniority_excludes_expanded_english_and_thai_terms(self):
+        titles = [
+            "Sr. Python Dev",
+            "Staff Engineer",
+            "Solutions Architect",
+            "Tech Lead",
+            "VP of Engineering",
+            "Head of Data",
+            "Project Manager",
+            "Supervisor",
+            "หัวหน้าทีมพัฒนา",
+            "ผู้จัดการฝ่ายไอที",
+            "โปรแกรมเมอร์อาวุโส",
+        ]
+        jobs = [{"id": f"j_{i}", "title": t, "company": "Co", "url": "https://x"} for i, t in enumerate(titles)]
+        kept = self.state.filter_by_seniority(jobs)
+        self.assertEqual(kept, [])
+
+    def test_filter_by_seniority_respects_word_boundaries_for_abbreviations(self):
+        titles = [
+            "SRE Engineer",
+            "Headless CMS Developer",
+            "MVP Developer",
+            "VPN Network Engineer",
+            "Junior Python Developer",
+            "New Grad Software Engineer",
+        ]
+        jobs = [{"id": f"j_{i}", "title": t, "company": "Co", "url": "https://x"} for i, t in enumerate(titles)]
+        kept = self.state.filter_by_seniority(jobs)
+        self.assertEqual([j["title"] for j in kept], titles)
+
+    def test_is_senior_title_handles_empty_and_mixed_case(self):
+        from src.extractor.seniority import is_senior_title
+
+        self.assertIsNone(is_senior_title(""))
+        self.assertIsNone(is_senior_title("   "))
+        matched = is_senior_title("SR. DEV")
+        self.assertEqual(matched, "sr")
+
+
 if __name__ == "__main__":
     unittest.main()

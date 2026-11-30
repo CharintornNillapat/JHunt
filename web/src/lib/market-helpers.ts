@@ -1,0 +1,596 @@
+export const EXCLUDE_SENIORITY_EN: readonly string[] = [
+  "senior",
+  "sr",
+  "staff",
+  "principal",
+  "architect",
+  "lead",
+  "tech lead",
+  "team lead",
+  "manager",
+  "project manager",
+  "engineering manager",
+  "director",
+  "head of",
+  "head",
+  "chief",
+  "cto",
+  "cio",
+  "vp",
+  "avp",
+  "svp",
+  "supervisor",
+  "expert",
+  "mid-senior",
+  "mid to senior",
+];
+
+export const EXCLUDE_SENIORITY_TH: readonly string[] = [
+  "ผู้จัดการ",
+  "หัวหน้า",
+  "อาวุโส",
+  "ผู้อำนวยการ",
+  "ผู้เชี่ยวชาญ",
+];
+
+export const EXCLUDED_EXPERIENCE_LEVELS: ReadonlySet<string> = new Set([
+  "non-tech",
+  "senior",
+  "lead",
+]);
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function compileAsciiSeniorityRule(term: string): RegExp {
+  const lowered = term.trim().toLowerCase();
+  if (lowered === "sr") {
+    return /(?<![a-z0-9])sr(?:\.|(?![a-z0-9]))/i;
+  }
+  return new RegExp(`(?<![a-z0-9])${escapeRegex(lowered)}(?![a-z0-9])`, "i");
+}
+
+const ASCII_SENIORITY_RULES: ReadonlyArray<{ term: string; pattern: RegExp }> =
+  EXCLUDE_SENIORITY_EN.map((term) => ({
+    term: term.toLowerCase(),
+    pattern: compileAsciiSeniorityRule(term),
+  }));
+
+export function isSeniorTitle(title: string | null | undefined): string | null {
+  if (!title || !title.trim()) {
+    return null;
+  }
+
+  for (const rule of ASCII_SENIORITY_RULES) {
+    if (rule.pattern.test(title)) {
+      return rule.term;
+    }
+  }
+
+  const lower = title.toLowerCase();
+  for (const term of EXCLUDE_SENIORITY_TH) {
+    if (lower.includes(term.toLowerCase())) {
+      return term.toLowerCase();
+    }
+  }
+
+  return null;
+}
+
+export function isExcludedExperienceLevel(level: string | null | undefined): boolean {
+  return EXCLUDED_EXPERIENCE_LEVELS.has((level ?? "").trim().toLowerCase());
+}
+
+export const KNOWN_LANGUAGES: ReadonlySet<string> = new Set([
+  "python",
+  "typescript",
+  "javascript",
+  "go",
+  "golang",
+  "java",
+  "c++",
+  "c#",
+  "rust",
+  "php",
+  "sql",
+  "kotlin",
+  "swift",
+  "ruby",
+  "scala",
+  "dart",
+  "r",
+  "html",
+  "css",
+]);
+
+export const KNOWN_CLOUDS: ReadonlySet<string> = new Set([
+  "aws",
+  "gcp",
+  "azure",
+  "docker",
+  "kubernetes",
+  "terraform",
+  "cloudflare",
+  "linux",
+]);
+
+export const KNOWN_DBS: ReadonlySet<string> = new Set([
+  "postgresql",
+  "redis",
+  "mongodb",
+  "mysql",
+  "kafka",
+  "elasticsearch",
+  "sqlite",
+  "dynamodb",
+  "rabbitmq",
+  "sql server",
+  "bigquery",
+]);
+
+export const KNOWN_FWS: ReadonlySet<string> = new Set([
+  "fastapi",
+  "react",
+  "next.js",
+  "django",
+  "spring boot",
+  "express",
+  "vue",
+  "vue.js",
+  "tailwind css",
+  "pytorch",
+  "nodejs",
+  "node.js",
+  "nestjs",
+]);
+
+const BASELINE_NOISE_TOOLS: ReadonlySet<string> = new Set([
+  "git",
+  "github",
+  "gitlab",
+  "vs code",
+  "vscode",
+  "bash",
+  "postman",
+  "jira",
+]);
+
+const NON_ENGINEERING_SKILLS: ReadonlySet<string> = new Set([
+  "project management",
+  "product management",
+  "people management",
+  "team management",
+  "agile",
+  "scrum",
+  "kanban",
+  "communication",
+  "leadership",
+  "problem solving",
+  "english",
+  "thai",
+  "microsoft office",
+  "ms office",
+  "excel",
+  "powerpoint",
+  "word",
+  "jira",
+  "confluence",
+  "stakeholder management",
+  "business analysis",
+  "sales",
+  "marketing",
+]);
+
+export function canonicalizeSkill(raw: string): { canonical: string; lower: string } {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) {
+    return { canonical: "", lower: "" };
+  }
+
+  const cleaned = trimmed.replace(/\s+v?\d+(?:\.\d+)*$/i, "").trim() || trimmed;
+  const lower = cleaned.toLowerCase();
+
+  let canonical: string | null = null;
+  if (lower === "golang" || lower === "go") canonical = "Go";
+  else if (lower === "nodejs" || lower === "node.js" || lower === "node") canonical = "Node.js";
+  else if (
+    lower === "postgres" ||
+    lower === "postgresql" ||
+    lower.startsWith("postgres ") ||
+    lower.startsWith("postgresql ")
+  ) {
+    canonical = "PostgreSQL";
+  } else if (
+    lower === "ms sql" ||
+    lower === "ms sql server" ||
+    lower === "mssql" ||
+    lower === "microsoft sql server" ||
+    lower === "sql server"
+  ) {
+    canonical = "SQL Server";
+  } else if (lower === "mysql" || lower === "my sql") canonical = "MySQL";
+  else if (lower === "nosql" || lower === "no sql") canonical = "NoSQL";
+  else if (
+    lower === "rest" ||
+    lower === "rest api" ||
+    lower === "restful" ||
+    lower === "restful api"
+  ) {
+    canonical = "REST API";
+  } else if (lower === "graphql") canonical = "GraphQL";
+  else if (lower === "ci/cd" || lower === "cicd" || lower === "ci cd") canonical = "CI/CD";
+  else if (lower === "csharp" || lower === "c#") canonical = "C#";
+  else if (
+    lower === "dotnet" ||
+    lower === ".net" ||
+    lower === ".net core" ||
+    lower === "asp.net" ||
+    lower === "asp.net core"
+  ) {
+    canonical = ".NET";
+  } else if (lower === "springboot" || lower === "spring boot") canonical = "Spring Boot";
+  else if (lower === "nestjs" || lower === "nest.js") canonical = "NestJS";
+  else if (lower === "expressjs" || lower === "express.js" || lower === "express") {
+    canonical = "Express";
+  } else if (lower === "github actions") canonical = "GitHub Actions";
+  else if (lower === "powerbi" || lower === "power bi") canonical = "Power BI";
+  else if (lower === "bigquery" || lower === "google bigquery") canonical = "BigQuery";
+  else if (lower === "k8s" || lower === "kubernetes") canonical = "Kubernetes";
+  else if (lower === "ts" || lower === "typescript") canonical = "TypeScript";
+  else if (lower === "js" || lower === "javascript") canonical = "JavaScript";
+  else if (lower === "py" || lower === "python" || lower === "python3" || lower.startsWith("python ")) {
+    canonical = "Python";
+  } else if (lower === "react" || lower === "react.js" || lower === "reactjs") canonical = "React";
+  else if (lower === "nextjs" || lower === "next.js") canonical = "Next.js";
+  else if (lower === "vue" || lower === "vue.js" || lower === "vuejs") canonical = "Vue.js";
+  else if (lower === "fastapi" || lower === "fast api") canonical = "FastAPI";
+  else if (lower === "aws" || lower === "amazon web services") canonical = "AWS";
+  else if (
+    lower === "gcp" ||
+    lower === "google cloud" ||
+    lower === "google cloud platform"
+  ) {
+    canonical = "GCP";
+  } else if (lower === "docker") canonical = "Docker";
+  else if (lower === "sql") canonical = "SQL";
+  else if (lower === "mongodb" || lower === "mongo") canonical = "MongoDB";
+  else if (lower === "tailwind" || lower === "tailwindcss" || lower === "tailwind css") {
+    canonical = "Tailwind CSS";
+  } else {
+    canonical = cleaned;
+    if (/^[a-z0-9\s.\-#+]+$/i.test(canonical) && canonical.length > 1) {
+      canonical = canonical.charAt(0).toUpperCase() + canonical.slice(1);
+    }
+  }
+
+  return { canonical, lower: canonical.toLowerCase() };
+}
+
+export function classifySkillCategory(
+  canonical: string,
+  defaultCategory?: string | null
+): string {
+  const lower = (canonical ?? "").trim().toLowerCase();
+  if (KNOWN_LANGUAGES.has(lower)) return "language";
+  if (KNOWN_CLOUDS.has(lower)) return "cloud";
+  if (KNOWN_DBS.has(lower)) return "database";
+  if (KNOWN_FWS.has(lower)) return "framework";
+  if (
+    defaultCategory === "language" ||
+    defaultCategory === "cloud" ||
+    defaultCategory === "database" ||
+    defaultCategory === "framework" ||
+    defaultCategory === "tool"
+  ) {
+    return defaultCategory;
+  }
+  return "other";
+}
+
+export function isNonEngineeringSkill(skillName: string): boolean {
+  const rawLower = (skillName ?? "").trim().toLowerCase();
+  if (!rawLower) return false;
+  if (NON_ENGINEERING_SKILLS.has(rawLower)) return true;
+  const { lower } = canonicalizeSkill(skillName);
+  return NON_ENGINEERING_SKILLS.has(lower);
+}
+
+export function cleanBlueprintTechStack(rawStack: string | string[]): string[] {
+  let rawItems: string[] = [];
+  if (Array.isArray(rawStack)) {
+    rawItems = rawStack.map((item) => String(item ?? "").trim()).filter(Boolean);
+  } else if (typeof rawStack === "string" && rawStack.trim()) {
+    try {
+      const parsed = JSON.parse(rawStack);
+      if (Array.isArray(parsed)) {
+        rawItems = parsed.map((item) => String(item ?? "").trim()).filter(Boolean);
+      } else {
+        rawItems = rawStack.split(",").map((s) => s.trim()).filter(Boolean);
+      }
+    } catch {
+      rawItems = rawStack.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+  }
+
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const item of rawItems) {
+    const { canonical, lower } = canonicalizeSkill(item);
+    if (!lower || BASELINE_NOISE_TOOLS.has(lower) || seen.has(lower)) {
+      continue;
+    }
+    seen.add(lower);
+    cleaned.push(canonical);
+  }
+  return cleaned;
+}
+
+export interface RawSkillStatRow {
+  skill: string;
+  category?: string | null;
+  job_count: number;
+  salary_count?: number | null;
+  avg_salary_thb?: number | null;
+}
+
+export interface SkillMetricItem {
+  name: string;
+  count: number;
+  percentage: number;
+}
+
+export interface MergedCompensatedSkill {
+  skill: string;
+  avg_salary: number;
+  sample_count: number;
+}
+
+export function computeSkillPercentage(count: number, denominator: number): number {
+  if (count <= 0 || denominator <= 0) {
+    return 0;
+  }
+  const raw = Math.min((count / denominator) * 100, 100);
+  if (raw >= 1) {
+    return Math.round(raw);
+  }
+  return Math.max(0.1, Math.round(raw * 10) / 10);
+}
+
+export function mergeSkillStatsRows(
+  rows: RawSkillStatRow[],
+  analyzedJobsCount: number
+): {
+  totalSkillMentions: number;
+  languages: SkillMetricItem[];
+  clouds: SkillMetricItem[];
+  databases: SkillMetricItem[];
+  frameworks: SkillMetricItem[];
+  topCompensatedSkills: MergedCompensatedSkill[];
+} {
+  const merged = new Map<
+    string,
+    {
+      canonical: string;
+      category: string;
+      jobCount: number;
+      salaryCount: number;
+      weightedSalarySum: number;
+    }
+  >();
+
+  let totalSkillMentions = 0;
+  let maxMergedJobCount = 0;
+
+  for (const row of rows) {
+    const { canonical, lower } = canonicalizeSkill(String(row.skill ?? ""));
+    if (!lower) continue;
+
+    const jobCount = Math.max(0, Number(row.job_count ?? 0));
+    const salaryCount = Math.max(0, Number(row.salary_count ?? 0));
+    const avgSalary = Math.max(0, Number(row.avg_salary_thb ?? 0));
+    const resolvedCategory = classifySkillCategory(canonical, row.category ?? null);
+
+    totalSkillMentions += jobCount;
+
+    const existing = merged.get(lower);
+    if (!existing) {
+      merged.set(lower, {
+        canonical,
+        category: resolvedCategory,
+        jobCount,
+        salaryCount: salaryCount > 0 && avgSalary > 0 ? salaryCount : 0,
+        weightedSalarySum: salaryCount > 0 && avgSalary > 0 ? salaryCount * avgSalary : 0,
+      });
+      if (jobCount > maxMergedJobCount) {
+        maxMergedJobCount = jobCount;
+      }
+    } else {
+      existing.jobCount += jobCount;
+      if (existing.category === "other" && resolvedCategory !== "other") {
+        existing.category = resolvedCategory;
+      }
+      if (salaryCount > 0 && avgSalary > 0) {
+        existing.salaryCount += salaryCount;
+        existing.weightedSalarySum += salaryCount * avgSalary;
+      }
+      if (existing.jobCount > maxMergedJobCount) {
+        maxMergedJobCount = existing.jobCount;
+      }
+    }
+  }
+
+  // Clamp denominator so pre-rollup cache never yields > 100% shares
+  const effectiveDenominator = Math.max(analyzedJobsCount, maxMergedJobCount, 1);
+
+  const partitionCategory = (cat: string): SkillMetricItem[] => {
+    const items: SkillMetricItem[] = [];
+    for (const entry of merged.values()) {
+      if (entry.category === cat) {
+        items.push({
+          name: entry.canonical,
+          count: entry.jobCount,
+          percentage: computeSkillPercentage(entry.jobCount, effectiveDenominator),
+        });
+      }
+    }
+    return items
+      .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.name.localeCompare(b.name)))
+      .slice(0, 8);
+  };
+
+  const topCompensatedSkills: MergedCompensatedSkill[] = [];
+  for (const entry of merged.values()) {
+    if (
+      entry.salaryCount >= 5 &&
+      entry.weightedSalarySum > 0 &&
+      !isNonEngineeringSkill(entry.canonical)
+    ) {
+      topCompensatedSkills.push({
+        skill: entry.canonical,
+        avg_salary: Math.round(entry.weightedSalarySum / entry.salaryCount),
+        sample_count: entry.salaryCount,
+      });
+    }
+  }
+  topCompensatedSkills.sort((a, b) => b.avg_salary - a.avg_salary);
+
+  return {
+    totalSkillMentions,
+    languages: partitionCategory("language"),
+    clouds: partitionCategory("cloud"),
+    databases: partitionCategory("database"),
+    frameworks: partitionCategory("framework"),
+    topCompensatedSkills: topCompensatedSkills.slice(0, 10),
+  };
+}
+
+const BLUEPRINT_STOPWORDS: ReadonlySet<string> = new Set([
+  "a",
+  "an",
+  "the",
+  "for",
+  "with",
+  "in",
+  "of",
+  "and",
+  "to",
+  "on",
+  "system",
+  "service",
+  "platform",
+  "app",
+  "application",
+  "thailand",
+  "thai",
+  "realtime",
+  "real",
+  "time",
+  "processor",
+  "engine",
+  "gateway",
+  "pipeline",
+  "handler",
+  "idempotent",
+]);
+
+function singularizeWord(token: string): string {
+  if (token.length > 3 && token.endsWith("s") && !token.endsWith("ss")) {
+    return token.slice(0, -1);
+  }
+  return token;
+}
+
+export function normalizeBlueprintTitle(title: string): string {
+  const cleaned = (title ?? "").toLowerCase().replace(/[^a-z0-9\s]/g, " ");
+  const tokens: string[] = [];
+  for (const raw of cleaned.split(/\s+/)) {
+    if (!raw || BLUEPRINT_STOPWORDS.has(raw)) continue;
+    const singular = singularizeWord(raw);
+    if (!singular || BLUEPRINT_STOPWORDS.has(singular)) continue;
+    tokens.push(singular);
+  }
+  return tokens.join(" ");
+}
+
+function bigramDiceCoefficient(a: string, b: string): number {
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+
+  const countsA = new Map<string, number>();
+  for (let i = 0; i < a.length - 1; i++) {
+    const bg = a.slice(i, i + 2);
+    countsA.set(bg, (countsA.get(bg) ?? 0) + 1);
+  }
+
+  let intersection = 0;
+  for (let i = 0; i < b.length - 1; i++) {
+    const bg = b.slice(i, i + 2);
+    const remaining = countsA.get(bg) ?? 0;
+    if (remaining > 0) {
+      intersection += 1;
+      countsA.set(bg, remaining - 1);
+    }
+  }
+
+  return (2 * intersection) / (a.length - 1 + (b.length - 1));
+}
+
+export function isDuplicateBlueprintTitle(
+  candidate: string,
+  existingTitles: readonly string[],
+  threshold = 0.78
+): boolean {
+  const normCand = normalizeBlueprintTitle(candidate);
+  if (!normCand) return false;
+  const candTokens = new Set(normCand.split(" ").filter(Boolean));
+
+  for (const existing of existingTitles) {
+    const normExist = normalizeBlueprintTitle(String(existing ?? ""));
+    if (!normExist) continue;
+    if (normCand === normExist) return true;
+
+    const existTokens = new Set(normExist.split(" ").filter(Boolean));
+    if (candTokens.size >= 2 && existTokens.size >= 2) {
+      let intersection = 0;
+      for (const tok of candTokens) {
+        if (existTokens.has(tok)) intersection += 1;
+      }
+      const union = candTokens.size + existTokens.size - intersection;
+      if (union > 0 && intersection / union >= 0.6) {
+        return true;
+      }
+      const minSize = Math.min(candTokens.size, existTokens.size);
+      if (minSize > 0 && intersection >= 2 && intersection / minSize >= 0.66) {
+        return true;
+      }
+    }
+
+    if (bigramDiceCoefficient(normCand, normExist) >= threshold) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function dedupeProjects<T extends { id: number; title: string; created_at: string }>(
+  projects: T[]
+): T[] {
+  const sorted = [...projects].sort((a, b) => {
+    const timeCmp = String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
+    if (timeCmp !== 0) return timeCmp;
+    return Number(b.id) - Number(a.id);
+  });
+
+  const kept: T[] = [];
+  const keptTitles: string[] = [];
+  for (const project of sorted) {
+    if (isDuplicateBlueprintTitle(project.title, keptTitles)) {
+      continue;
+    }
+    kept.push(project);
+    keptTitles.push(project.title);
+  }
+  return kept;
+}

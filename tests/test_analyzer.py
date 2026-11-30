@@ -121,16 +121,16 @@ class TestClusterAnalyzer(unittest.TestCase):
         # Job 2: Backend (Go + PostgreSQL + Docker)
         self.db.save_job({
             "id": "j2",
-            "title": "Senior Go Developer",
+            "title": "Junior Go Developer",
             "company": "Co 2",
             "url": "https://2.com",
         })
         self.db.save_extracted_skills(
             "j2",
             ExtractedJob(
-                job_title="Senior Go Developer",
+                job_title="Junior Go Developer",
                 company="Co 2",
-                experience_level="Senior",
+                experience_level="Junior",
                 must_have_skills=["Go", "Docker"],
                 frameworks=[],
                 databases=["PostgreSQL"],

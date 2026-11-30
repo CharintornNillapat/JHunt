@@ -278,5 +278,201 @@ class TestRevalidateAuthBehavior(unittest.TestCase):
                 )
 
 
+MARKET_HELPERS_FILE = WEB_SRC / "lib" / "market-helpers.ts"
+
+
+class TestWebMarketHygiene(unittest.TestCase):
+    def test_turso_ts_uses_market_helpers_and_analyzed_job_denominator(self):
+        content = TURSO_TS_FILE.read_text(encoding="utf-8")
+        self.assertIn("./market-helpers", content)
+        for symbol in (
+            "mergeSkillStatsRows",
+            "dedupeProjects",
+            "cleanBlueprintTechStack",
+            "isSeniorTitle",
+        ):
+            self.assertIn(symbol, content, f"Missing {symbol} usage in turso.ts")
+        self.assertNotIn("SELECT COUNT(*) AS total FROM jobs", content)
+        self.assertNotIn("SELECT COUNT(DISTINCT title) AS total FROM generated_projects", content)
+
+    def test_turso_ts_excludes_senior_and_lead_in_sql(self):
+        content = TURSO_TS_FILE.read_text(encoding="utf-8")
+        matches = re.findall(
+            r"NOT\s+IN\s*\(\s*'non-tech'\s*,\s*'senior'\s*,\s*'lead'\s*\)",
+            content,
+            flags=re.IGNORECASE,
+        )
+        self.assertGreaterEqual(
+            len(matches),
+            3,
+            "Expected ('non-tech', 'senior', 'lead') exclusion filters on skills_extracted queries",
+        )
+
+    def test_turso_ts_fallback_titles_match_six_python_archetypes(self):
+        from src.generator.ideation_engine import FALLBACK_TITLES
+
+        content = TURSO_TS_FILE.read_text(encoding="utf-8")
+        self.assertEqual(len(FALLBACK_TITLES), 6)
+        for title in FALLBACK_TITLES:
+            self.assertIn(title, content, f"Missing fallback title in turso.ts: {title}")
+
+
+class TestMarketHelpersBehavior(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        major = _node_major_version()
+        if major is None or major < 24:
+            raise unittest.SkipTest(
+                f"Node.js >= 24 required to execute TypeScript module directly (found: {major})"
+            )
+
+    def _run_market_helper(self, script_body: str) -> object:
+        self.assertTrue(
+            MARKET_HELPERS_FILE.is_file(),
+            f"Missing helper module: {MARKET_HELPERS_FILE.relative_to(ROOT)}",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            mts_file = tmp_path / "market-helpers.mts"
+            mts_file.write_text(
+                MARKET_HELPERS_FILE.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            runner = tmp_path / "run.mjs"
+            runner.write_text(
+                f'import * as mh from {json.dumps(mts_file.as_uri())};\n{script_body}\n',
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["node", str(runner)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Node exited with {proc.returncode}: {proc.stderr}",
+            )
+            lines = [line for line in proc.stdout.splitlines() if line.strip()]
+            self.assertTrue(lines, f"No stdout from node; stderr={proc.stderr!r}")
+            return json.loads(lines[-1])
+
+    def test_compute_skill_percentage_prevents_zero_for_nonzero_mentions(self):
+        result = self._run_market_helper(
+            "console.log(JSON.stringify(["
+            "mh.computeSkillPercentage(28, 250),"
+            "mh.computeSkillPercentage(1, 250),"
+            "mh.computeSkillPercentage(0, 250),"
+            "mh.computeSkillPercentage(300, 250)"
+            "]));"
+        )
+        self.assertEqual(result, [11, 0.4, 0, 100])
+
+    def test_canonicalize_skill_merges_sql_server_dotnet_and_strips_versions(self):
+        inputs = [
+            "Microsoft SQL Server",
+            "MS SQL Server",
+            "MSSQL",
+            ".NET Core",
+            "ASP.NET",
+            "Python 3.12",
+            "PostgreSQL 16",
+            "RESTful API",
+        ]
+        result = self._run_market_helper(
+            f"const inputs = {json.dumps(inputs)};\n"
+            "console.log(JSON.stringify(inputs.map((x) => mh.canonicalizeSkill(x).canonical)));"
+        )
+        self.assertEqual(
+            result,
+            [
+                "SQL Server",
+                "SQL Server",
+                "SQL Server",
+                ".NET",
+                ".NET",
+                "Python",
+                "PostgreSQL",
+                "REST API",
+            ],
+        )
+
+    def test_merge_skill_stats_rows_computes_weighted_salary_and_excludes_non_engineering(self):
+        rows = [
+            {"skill": "Microsoft SQL Server", "category": "database", "job_count": 10, "salary_count": 4, "avg_salary_thb": 50000},
+            {"skill": "SQL Server", "category": "database", "job_count": 15, "salary_count": 6, "avg_salary_thb": 60000},
+            {"skill": "Docker", "category": "cloud", "job_count": 28, "salary_count": 9, "avg_salary_thb": 55000},
+            {"skill": "Project Management", "category": "other", "job_count": 20, "salary_count": 8, "avg_salary_thb": 95000},
+        ]
+        result = self._run_market_helper(
+            f"const rows = {json.dumps(rows)};\n"
+            "console.log(JSON.stringify(mh.mergeSkillStatsRows(rows, 100)));"
+        )
+        self.assertEqual(result["databases"], [{"name": "SQL Server", "count": 25, "percentage": 25}])
+        self.assertEqual(result["clouds"], [{"name": "Docker", "count": 28, "percentage": 28}])
+        comp_by_skill = {item["skill"]: item for item in result["topCompensatedSkills"]}
+        self.assertIn("SQL Server", comp_by_skill)
+        self.assertEqual(comp_by_skill["SQL Server"]["sample_count"], 10)
+        self.assertEqual(comp_by_skill["SQL Server"]["avg_salary"], 56000)
+        self.assertNotIn("Project Management", comp_by_skill)
+
+    def test_clean_blueprint_tech_stack_strips_versions_git_and_deduplicates(self):
+        raw_stack = '["Python 3.12", "PostgreSQL 16", "Git", "MS SQL Server", "Microsoft SQL Server", "Docker"]'
+        result = self._run_market_helper(
+            f"console.log(JSON.stringify(mh.cleanBlueprintTechStack({json.dumps(raw_stack)})));"
+        )
+        self.assertEqual(result, ["Python", "PostgreSQL", "SQL Server", "Docker"])
+
+    def test_dedupe_projects_collapses_plural_and_reordered_variants_keeping_latest(self):
+        projects = [
+            {"id": 1, "title": "Idempotent PromptPay Webhook Ledgers", "created_at": "2026-10-10T00:00:00Z"},
+            {"id": 3, "title": "Idempotent PromptPay Webhook Ledger", "created_at": "2026-10-12T00:00:00Z"},
+            {"id": 2, "title": "PromptPay Webhook Payment Processor", "created_at": "2026-10-11T00:00:00Z"},
+            {"id": 4, "title": "Thai Clinic Appointment Queue", "created_at": "2026-10-09T00:00:00Z"},
+        ]
+        result = self._run_market_helper(
+            f"const projects = {json.dumps(projects)};\n"
+            "console.log(JSON.stringify(mh.dedupeProjects(projects).map((p) => p.title)));"
+        )
+        self.assertEqual(
+            result,
+            ["Idempotent PromptPay Webhook Ledger", "Thai Clinic Appointment Queue"],
+        )
+
+    def test_is_senior_title_excludes_english_and_thai_senior_terms_safely(self):
+        titles = [
+            "Senior Backend Engineer",
+            "Sr. Python Dev",
+            "Tech Lead",
+            "VP of Engineering",
+            "หัวหน้าทีมพัฒนา",
+            "ผู้จัดการฝ่ายไอที",
+            "โปรแกรมเมอร์อาวุโส",
+            "SRE Engineer",
+            "Headless CMS Developer",
+            "MVP Developer",
+            "VPN Engineer",
+            "Junior Python Developer",
+        ]
+        result = self._run_market_helper(
+            f"const titles = {json.dumps(titles)};\n"
+            "console.log(JSON.stringify(titles.map((t) => mh.isSeniorTitle(t))));"
+        )
+        for i in range(7):
+            self.assertIsNotNone(result[i], f"Expected exclusion for {titles[i]}")
+        for i in range(7, len(titles)):
+            self.assertIsNone(result[i], f"Expected non-exclusion for {titles[i]}")
+
+    def test_is_excluded_experience_level_matches_python_contract(self):
+        levels = ["Senior", "Lead", "Non-Tech", "Entry", "Junior", "Mid", "Unknown", None, ""]
+        result = self._run_market_helper(
+            f"const levels = {json.dumps(levels)};\n"
+            "console.log(JSON.stringify(levels.map((l) => mh.isExcludedExperienceLevel(l))));"
+        )
+        self.assertEqual(result, [True, True, True, False, False, False, False, False, False])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -442,5 +442,149 @@ class TestShutdownFlushing(unittest.TestCase):
         mock_exit.assert_called_once_with(0)
 
 
+class TestTask76PipelineHygiene(unittest.TestCase):
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="jhunt_cli_76_")
+        self.db = DatabaseManager(db_path=Path(self.temp_dir) / "market.db")
+        self.state = StateManager(state_file=str(Path(self.temp_dir) / "seen.json"))
+        self.export_dir = Path(self.temp_dir) / "ideas"
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def test_default_keywords_cover_broad_entry_level_tech_roles(self):
+        from main import DEFAULT_KEYWORDS
+
+        terms = [t.strip().lower() for t in DEFAULT_KEYWORDS.split(",") if t.strip()]
+        self.assertGreaterEqual(len(terms), 7)
+        joined = " ".join(terms)
+        for expected in ("backend", "frontend", "full stack", "data", "ai", "devops", "qa"):
+            self.assertIn(expected, joined)
+
+    @patch("main.run_scrapers")
+    def test_run_full_pipeline_filters_senior_and_irrelevant_jobs_before_storage(self, mock_scrapers):
+        mock_scrapers.return_value = [
+            {
+                "id": "jobsdb_sr",
+                "title": "Senior Python Developer",
+                "company": "Co A",
+                "url": "https://example.com/sr",
+                "location": "Bangkok",
+                "teaser": "Senior backend",
+            },
+            {
+                "id": "jobsdb_sales",
+                "title": "Sales Representative",
+                "company": "Co B",
+                "url": "https://example.com/sales",
+                "location": "Bangkok",
+                "teaser": "B2B sales",
+            },
+            {
+                "id": "jobsdb_jr",
+                "title": "Junior Python Developer",
+                "company": "Co C",
+                "url": "https://example.com/jr",
+                "location": "Bangkok",
+                "teaser": "Entry python backend",
+            },
+        ]
+        mock_storage = MagicMock()
+        mock_storage.save_jobs.return_value = 1
+        mock_storage.get_unprocessed_jobs.return_value = []
+        mock_storage.get_all_extracted_skills.return_value = []
+        mock_storage.get_generated_projects.return_value = []
+        mock_storage.has_generated_project.return_value = False
+        mock_storage.refresh_skill_stats.return_value = 0
+
+        config = {
+            "keywords": ["python developer"],
+            "title_filter": ["python", "developer"],
+            "gemini_enabled": False,
+            "gemini_api_key": None,
+            "gemini_model": "gemini-3.8-flash",
+            "export_dir": str(self.export_dir),
+        }
+
+        run_full_pipeline(config=config, storage=mock_storage, state=self.state, notifier=None, limit=1)
+
+        self.assertFalse(self.state.is_new("jobsdb_sr"))
+        self.assertFalse(self.state.is_new("jobsdb_sales"))
+        self.assertFalse(self.state.is_new("jobsdb_jr"))
+        saved_batch = mock_storage.save_jobs.call_args[0][0]
+        self.assertEqual([j["id"] for j in saved_batch], ["jobsdb_jr"])
+
+    def test_select_next_role_rotates_least_covered_role(self):
+        from main import ROTATION_ROLES, select_next_role
+
+        self.assertEqual(select_next_role(self.db, explicit_role="Custom Role"), "Custom Role")
+        self.assertEqual(select_next_role(self.db), ROTATION_ROLES[0])
+
+        for role in ROTATION_ROLES[:5]:
+            self.db.record_generated_project(title=f"Spec for {role}", role=role, tech_stack=["Python"])
+        self.assertEqual(select_next_role(self.db), ROTATION_ROLES[5])
+
+        self.db.record_generated_project(title=f"Spec for {ROTATION_ROLES[5]}", role=ROTATION_ROLES[5], tech_stack=["Docker"])
+        self.assertEqual(select_next_role(self.db), ROTATION_ROLES[0])
+
+    @patch("main.IdeationEngine")
+    @patch("main.run_scrapers")
+    def test_run_full_pipeline_passes_existing_blueprints_and_skips_duplicate_llm_export(
+        self, mock_scrapers, mock_engine_cls
+    ):
+        mock_scrapers.return_value = []
+        self.db.record_generated_project(
+            title="Thai Clinic Queue",
+            role="Backend Engineer",
+            domain="Healthcare",
+            tech_stack=["Python"],
+            provenance="llm",
+        )
+
+        llm_spec = ProjectIdeaSpec(
+            title="Thai Clinic Queue",
+            domain_industry="Healthcare",
+            core_problem="Queue patients safely.",
+            target_tech_stack=["Python", "FastAPI"],
+            system_boundary="One API and SQLite.",
+            walking_skeleton=["POST /queue stores ticket"],
+            contracts="POST /queue returns 200",
+            database_schema="tickets(id)",
+            failure_modes=[],
+            acceptance_tests=["pytest passes"],
+            out_of_scope=["Billing"],
+            difficulty="Beginner",
+        )
+        engine_inst = MagicMock()
+        engine_inst.generate_project_spec.return_value = llm_spec
+        mock_engine_cls.return_value = engine_inst
+        mock_engine_cls.is_fallback.return_value = False
+
+        mock_notifier = MagicMock()
+        config = {
+            "keywords": ["python developer"],
+            "title_filter": ["python"],
+            "gemini_enabled": False,
+            "gemini_api_key": "fake-key",
+            "gemini_model": "gemini-3.8-flash",
+            "export_dir": str(self.export_dir),
+        }
+
+        results = run_full_pipeline(
+            config=config,
+            db=self.db,
+            state=self.state,
+            notifier=mock_notifier,
+            target_role="Backend Engineer",
+        )
+
+        kwargs = engine_inst.generate_project_spec.call_args.kwargs
+        self.assertIn("Thai Clinic Queue", kwargs["existing_titles"])
+        self.assertIn("Healthcare", kwargs["existing_domains"])
+        self.assertIsNone(results["exported_spec"])
+        mock_notifier.send_market_brief.assert_not_called()
+        self.assertEqual(len(self.db.get_generated_projects(limit=20)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

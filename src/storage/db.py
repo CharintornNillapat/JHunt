@@ -377,18 +377,21 @@ class DatabaseManager:
             return self._row_to_extracted_job(row)
 
     def get_all_extracted_skills(self) -> List[ExtractedJob]:
-        """Retrieves all extracted skills across all analyzed jobs."""
+        """Retrieves all extracted skills across Entry-level / Junior analyzed jobs."""
+        from src.extractor.seniority import is_senior_title
+
         with self._connection() as conn:
             cursor = conn.cursor()
             cursor.execute("""
                 SELECT s.*, j.title, j.company
                 FROM skills_extracted s
                 JOIN jobs j ON s.job_id = j.id
-                WHERE s.experience_level != 'Non-Tech'
+                WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))
                 ORDER BY s.extracted_at DESC;
             """)
             rows = cursor.fetchall()
-            return [self._row_to_extracted_job(row) for row in rows]
+            jobs = [self._row_to_extracted_job(row) for row in rows]
+            return [job for job in jobs if is_senior_title(job.job_title) is None]
 
     @staticmethod
     def _row_to_extracted_job(row: sqlite3.Row) -> ExtractedJob:
@@ -444,6 +447,8 @@ class DatabaseManager:
             cursor.execute("""
                 SELECT 
                     s.job_id,
+                    j.title,
+                    s.experience_level,
                     s.skill_name,
                     s.category,
                     s.must_have_skills,
@@ -457,7 +462,7 @@ class DatabaseManager:
                     j.currency
                 FROM skills_extracted s
                 LEFT JOIN jobs j ON s.job_id = j.id
-                WHERE (s.experience_level IS NULL OR s.experience_level != 'Non-Tech')
+                WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))
             """)
             raw_rows = [dict(row) for row in cursor.fetchall()]
             stats = aggregate_skill_stats(raw_rows)

@@ -5,16 +5,14 @@ import tempfile
 from datetime import date, datetime, timedelta
 from urllib.parse import urlparse, urlunparse
 
+from src.extractor.seniority import EXCLUDE_SENIORITY, is_senior_title
+
 STATE_FILE = "data/seen_jobs.json"
 STATE_VERSION = 2
 
 # Job ads are delisted long before this, so a pruned ID cannot resurface as a
-# duplicate — this only stops the state file growing without bound.
+# duplicate: this only stops the state file growing without bound.
 STATE_TTL_DAYS = 90
-
-EXCLUDE_SENIORITY = [
-    "senior", "lead", "principal", "manager", "head of", "director"
-]
 
 INCLUDE_LOCATIONS = [
     "กรุงเทพ", "นนทบุรี", "ปทุมธานี", "อยุธยา", "remote", "work from home",
@@ -29,7 +27,7 @@ class StateManager:
     State file (v2):
         {"version": 2, "seen": {"<job_id>": "YYYY-MM-DD", ...}}
 
-    The date is when the ID was *first seen*, and drives TTL pruning — it is not
+    The date is when the ID was *first seen*, and drives TTL pruning: it is not
     the job's listing date.
     """
 
@@ -48,7 +46,7 @@ class StateManager:
             with open(self.state_file, "r", encoding="utf-8") as f:
                 data = json.load(f)
         except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-            # Corrupted file — start fresh rather than crashing
+            # Corrupted file: start fresh rather than crashing
             print("[StateManager] Warning: state file corrupted, starting fresh.")
             return {}
 
@@ -99,7 +97,7 @@ class StateManager:
 
         for job_id, seen_on in self._seen.items():
             if not seen_on:
-                # Unknown age — keep it. Never prune what we can't date.
+                # Unknown age: keep it. Never prune what we can't date.
                 fresh[job_id] = seen_on
                 continue
             try:
@@ -122,7 +120,7 @@ class StateManager:
 
         Writes to a temp file in the same directory, fsyncs it, then os.replace()s
         it over the target. A killed run can therefore never leave a truncated
-        state file behind — which the CI cache would otherwise restore forever.
+        state file behind: which the CI cache would otherwise restore forever.
         """
         removed = self._prune()
         if removed:
@@ -165,14 +163,14 @@ class StateManager:
         return job_id not in self._seen
 
     def mark_seen(self, job_id: str):
-        """Adds a job ID to the seen set (in memory only — call save() to persist)."""
+        """Adds a job ID to the seen set (in memory only: call save() to persist)."""
         self._seen[job_id] = date.today().isoformat()
 
     def unmark(self, job_id: str):
         """
         Removes a job ID from the seen set so it is reconsidered on the next run.
 
-        Used when a job passed every filter but its notification failed to send —
+        Used when a job passed every filter but its notification failed to send -
         without this the alert would be marked seen and lost permanently.
         """
         self._seen.pop(job_id, None)
@@ -181,7 +179,7 @@ class StateManager:
         """
         Takes a raw job list, returns only unseen jobs.
         Also cleans URLs and marks new jobs as seen in memory.
-        Does NOT save to disk — caller must call save() explicitly.
+        Does NOT save to disk: caller must call save() explicitly.
         """
         new_jobs = []
         for job in jobs:
@@ -210,14 +208,12 @@ class StateManager:
 
     def filter_by_seniority(self, jobs: list[dict], exclude: list[str] = EXCLUDE_SENIORITY) -> list[dict]:
         """
-        Drops jobs whose titles contain seniority/experience keywords.
+        Drops jobs whose titles indicate senior or leadership roles.
         """
-        exclude_lower = [kw.lower() for kw in exclude]
         filtered = []
 
         for job in jobs:
-            title_lower = job["title"].lower()
-            excluded_by = next((kw for kw in exclude_lower if kw in title_lower), None)
+            excluded_by = is_senior_title(job.get("title", ""), exclude=exclude)
             if excluded_by:
                 print(f"[Filter] Excluded (seniority: '{excluded_by}'): {job['title']}")
             else:

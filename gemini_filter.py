@@ -24,18 +24,21 @@ BATCH_SIZE = 40
 BATCH_DELAY = 4.0
 KEEP_THRESHOLD = 4
 
-PROMPT_HEADER = """You are screening job ads for a junior/entry-level software engineer in Thailand.
+PROMPT_HEADER = """You are screening job ads for an entry-level or junior software engineer (0-2 years) in Thailand.
 
-KEEP a job when it is a genuine engineering role in one of these areas, open to someone early in their career (0-3 years):
-- Python development (backend, scripting, automation)
-- Backend / full-stack engineering
+KEEP a job when it is a genuine engineering role in one of these areas, open to someone early in their career (0-2 years):
+- Backend / Python / Go / Node.js / Java / .NET development
+- Frontend / React / Next.js / Flutter / mobile engineering
+- Full-stack software engineering
 - Data engineering, data analysis, data science
-- Computer vision, machine learning, AI engineering
+- AI engineering, machine learning, computer vision
+- DevOps / cloud / SRE / platform engineering
+- QA automation / SDET / test automation engineering
 
 DROP a job when:
-- It is not an engineering role — sales, marketing, admin, HR, recruitment, customer support, teaching.
-- It requires substantial seniority: team lead, manager, architect, head of, or explicit demand for 5+ years of experience.
-- It is unrelated technical work with no programming, e.g. hardware repair, IT helpdesk, network admin, QA manual testing.
+- It is not an engineering role: sales, marketing, admin, HR, recruitment, customer support, teaching.
+- It targets Mid, Senior, Lead, Staff, Principal, Architect, or Manager levels, or explicitly demands 3+ years of experience.
+- It is unrelated technical work with no programming, e.g. hardware repair, IT helpdesk, network admin, manual-only QA testing.
 
 For each job return:
 - index: the job's index, exactly as given
@@ -128,7 +131,7 @@ def filter_semantically(jobs: List[Dict[str, Any]], config: Dict[str, Any]) -> L
         verdicts = _call_gemini(client, payload, model)
 
         if verdicts is None:
-            print(f"[Gemini] Batch {batch_num + 1}/{len(batches)} failed — keeping all jobs in it.")
+            print(f"[Gemini] Batch {batch_num + 1}/{len(batches)} failed: keeping all jobs in it.")
             continue
 
         for v in verdicts:
@@ -142,11 +145,11 @@ def filter_semantically(jobs: List[Dict[str, Any]], config: Dict[str, Any]) -> L
 
             if not keep:
                 reason = v.reason.strip() or "no reason given"
-                print(f"[Gemini] Excluded (score {v.score}): {jobs[idx].get('title', '?')} — {reason}")
+                print(f"[Gemini] Excluded (score {v.score}): {jobs[idx].get('title', '?')}: {reason}")
 
     kept = [job for i, job in enumerate(jobs) if keep_flags[i]]
     unjudged = len(jobs) - judged
     if unjudged:
-        print(f"[Gemini] {unjudged} job(s) were not judged — kept by default.")
+        print(f"[Gemini] {unjudged} job(s) were not judged: kept by default.")
     print(f"[Gemini] Kept {len(kept)}/{len(jobs)} job(s).")
     return kept

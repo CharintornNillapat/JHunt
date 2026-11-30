@@ -51,7 +51,7 @@ export default async function AnalyticsPage() {
     {
       label: "Analyzed Postings",
       value: analytics.totalJobs.toLocaleString(),
-      subtext: "Live Thailand scrapers",
+      subtext: "Entry & Junior (0-2 yrs)",
       icon: Layers,
       color: "text-cyan-400",
     },
@@ -100,9 +100,9 @@ export default async function AnalyticsPage() {
             </h1>
 
             <p className="text-zinc-400 text-sm sm:text-base leading-relaxed">
-              Empirical frequency distributions extracted from active software engineering
-              job descriptions across Bangkok and Thailand. Zero speculative hype, only
-              verifiable tech stack requirements.
+              Empirical frequency distributions extracted from entry-level and junior (0-2 yrs)
+              software engineering job postings across Bangkok and Thailand. Verifiable tech stack
+              requirements and THB compensation benchmarks.
             </p>
           </div>
         </div>

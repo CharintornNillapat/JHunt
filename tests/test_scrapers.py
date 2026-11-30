@@ -448,6 +448,47 @@ class TestJobsDBScraper(unittest.TestCase):
         self.assertEqual([j.id for j in jobs], ["jobsdb_601", "jobsdb_602"])
 
 
+    @patch("time.sleep")
+    @patch("requests.Session.get")
+    def test_jobsdb_caps_detail_fetches_per_run_and_falls_back_to_teaser(self, mock_get, mock_sleep):
+        cap = getattr(JobsDBScraper, "MAX_DETAIL_FETCHES", None)
+        self.assertIsNotNone(cap, "JobsDBScraper.MAX_DETAIL_FETCHES must be defined")
+
+        total_items = cap + 5
+        items = [
+            {
+                "id": f"9000{i:03d}",
+                "title": f"Junior Developer {i}",
+                "companyName": "Tech Co",
+                "locations": [{"label": "Bangkok"}],
+                "teaser": f"Teaser {i}",
+                "bulletPoints": ["Python"],
+            }
+            for i in range(total_items)
+        ]
+
+        detail_calls = 0
+
+        def fake_get(url, *args, **kwargs):
+            nonlocal detail_calls
+            resp = MagicMock()
+            resp.status_code = 200
+            if "/search" in url:
+                resp.json.return_value = {"totalCount": total_items, "data": items}
+            else:
+                detail_calls += 1
+                resp.json.return_value = {"description": f"Full detail {detail_calls}"}
+            return resp
+
+        mock_get.side_effect = fake_get
+        scraper = JobsDBScraper(keywords=["software engineer"], fetch_details=True)
+        jobs = scraper.scrape(keywords=["software engineer"], limit=total_items + 10)
+
+        self.assertEqual(len(jobs), total_items)
+        self.assertEqual(detail_calls, cap)
+        self.assertEqual(jobs[cap].description, f"Teaser {cap}\n\n- Python")
+
+
 class TestBlognoneScraper(unittest.TestCase):
     def setUp(self):
         self.scraper = BlognoneScraper(fetch_details=True)

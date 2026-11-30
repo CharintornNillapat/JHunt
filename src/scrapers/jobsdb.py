@@ -42,6 +42,7 @@ class JobsDBScraper(BaseScraper):
     DATE_RANGE_DAYS = 3
     REQUEST_DELAY = 1.0
     DETAIL_FAILURE_LIMIT = 3  # consecutive detail failures before the per-run breaker trips
+    MAX_DETAIL_FETCHES = 60  # cap detail fetches per scrape() run to protect CI runtime
 
     def __init__(self, keywords: Optional[List[str]] = None, fetch_details: bool = True):
         super().__init__()
@@ -50,6 +51,8 @@ class JobsDBScraper(BaseScraper):
         self.session = self._build_session()
         self._detail_failures = 0
         self._detail_breaker_open = False
+        self._detail_fetches = 0
+        self._detail_budget_logged = False
 
     def _fetch_page(self, keyword: str, page: int) -> Optional[Dict[str, Any]]:
         """Fetches and decodes the JSON body for a given keyword and page number."""
@@ -170,19 +173,29 @@ class JobsDBScraper(BaseScraper):
         if known_ids and job_id in known_ids:
             description = fallback_desc
         elif self.fetch_details and not self._detail_breaker_open:
-            time.sleep(self.REQUEST_DELAY)
-            detail_desc = self._fetch_detail_description(raw_id)
-            if detail_desc:
-                self._detail_failures = 0
-            else:
-                self._detail_failures += 1
-                if self._detail_failures >= self.DETAIL_FAILURE_LIMIT:
-                    self._detail_breaker_open = True
-                    logger.warning(
-                        f"[JobsDB] Detail fetch failed {self._detail_failures} times in a row; "
+            if self._detail_fetches >= self.MAX_DETAIL_FETCHES:
+                if not self._detail_budget_logged:
+                    self._detail_budget_logged = True
+                    logger.info(
+                        f"[JobsDB] Detail fetch budget reached ({self.MAX_DETAIL_FETCHES}); "
                         "using listing teasers for the rest of this run."
                     )
-            description = detail_desc or fallback_desc
+                description = fallback_desc
+            else:
+                self._detail_fetches += 1
+                time.sleep(self.REQUEST_DELAY)
+                detail_desc = self._fetch_detail_description(raw_id)
+                if detail_desc:
+                    self._detail_failures = 0
+                else:
+                    self._detail_failures += 1
+                    if self._detail_failures >= self.DETAIL_FAILURE_LIMIT:
+                        self._detail_breaker_open = True
+                        logger.warning(
+                            f"[JobsDB] Detail fetch failed {self._detail_failures} times in a row; "
+                            "using listing teasers for the rest of this run."
+                        )
+                description = detail_desc or fallback_desc
         else:
             description = fallback_desc
 
@@ -227,6 +240,8 @@ class JobsDBScraper(BaseScraper):
         seen_ids: set[str] = set()
         self._detail_failures = 0
         self._detail_breaker_open = False
+        self._detail_fetches = 0
+        self._detail_budget_logged = False
 
         for keyword in search_keywords:
             keyword = keyword.strip()

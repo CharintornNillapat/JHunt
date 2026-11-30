@@ -1411,7 +1411,7 @@ class TestSkillStats(unittest.TestCase):
                 "min_salary": 60000, "max_salary": 80000, "currency": "THB"
             })
             db.save_extracted_skills("job_2", ExtractedJob(
-                job_title="Dev 2", company="Co B", experience_level="Senior",
+                job_title="Dev 2", company="Co B", experience_level="Junior",
                 must_have_skills=["Python"], nice_to_have_skills=[],
                 frameworks=[], databases=[], cloud_infra=["Docker"], tools=[]
             ))
@@ -1422,7 +1422,7 @@ class TestSkillStats(unittest.TestCase):
                 "min_salary": 3000, "max_salary": 5000, "currency": "USD"
             })
             db.save_extracted_skills("job_3", ExtractedJob(
-                job_title="Dev 3", company="Co C", experience_level="Senior",
+                job_title="Dev 3", company="Co C", experience_level="Junior",
                 must_have_skills=["Python"], nice_to_have_skills=[],
                 frameworks=[], databases=[], cloud_infra=[], tools=[]
             ))
@@ -1520,7 +1520,7 @@ class TestSkillStats(unittest.TestCase):
                     "min_salary": 120000, "max_salary": 150000, "currency": "THB"
                 })
                 db.save_extracted_skills(job_id, ExtractedJob(
-                    job_title="Rust Dev", company="Crypto Corp", experience_level="Senior",
+                    job_title="Rust Dev", company="Crypto Corp", experience_level="Junior",
                     must_have_skills=["Rust"], nice_to_have_skills=[],
                     frameworks=[], databases=[], cloud_infra=[], tools=[]
                 ))
@@ -1531,7 +1531,7 @@ class TestSkillStats(unittest.TestCase):
                 "min_salary": 4000, "max_salary": 6000, "currency": "USD"
             })
             db.save_extracted_skills("job_elixir_0", ExtractedJob(
-                job_title="Elixir Dev", company="Remote Co", experience_level="Senior",
+                job_title="Elixir Dev", company="Remote Co", experience_level="Junior",
                 must_have_skills=["Elixir"], nice_to_have_skills=[],
                 frameworks=[], databases=[], cloud_infra=[], tools=[]
             ))
@@ -1586,6 +1586,63 @@ class TestSkillStats(unittest.TestCase):
         self.assertIn("category = ?", query)
         self.assertIn("ORDER BY avg_salary_thb DESC", query)
         self.assertEqual(params, ["language", 5, 10])
+
+
+    def test_canonicalize_skill_name_merges_sql_server_and_common_aliases(self):
+        from src.storage.schema import canonicalize_skill_name
+
+        for variant in ("MS SQL Server", "Microsoft SQL Server", "MSSQL", "SQL Server"):
+            self.assertEqual(canonicalize_skill_name(variant), "SQL Server")
+        self.assertEqual(canonicalize_skill_name("RESTful API"), "REST API")
+        self.assertEqual(canonicalize_skill_name(".NET Core"), ".NET")
+        self.assertEqual(canonicalize_skill_name("PowerBI"), "Power BI")
+
+    def test_refresh_skill_stats_excludes_senior_lead_and_senior_titled_jobs(self):
+        temp_dir = tempfile.mkdtemp(prefix="jhunt_stats_sr_")
+        try:
+            db = DatabaseManager(db_path=Path(temp_dir) / "stats_sr.db")
+            rows = [
+                ("j_entry", "Junior Python Developer", "Entry", ["Python"]),
+                ("j_junior", "Backend Engineer", "Junior", ["FastAPI"]),
+                ("j_unknown", "Software Developer", "Unknown", ["PostgreSQL"]),
+                ("j_senior", "Backend Engineer", "Senior", ["Rust"]),
+                ("j_lead", "Backend Engineer", "Lead", ["Elixir"]),
+                ("j_nontech", "Sales Exec", "Non-Tech", ["Excel"]),
+                ("j_title_lead", "Tech Lead", "Unknown", ["Scala"]),
+                ("j_title_sr", "Senior Python Dev", "Unknown", ["Ruby"]),
+            ]
+            for jid, title, level, skills in rows:
+                db.save_job({"id": jid, "title": title, "company": "Co", "url": f"https://x/{jid}"})
+                db.save_extracted_skills(jid, ExtractedJob(job_title=title, company="Co", experience_level=level, must_have_skills=skills))
+
+            db.refresh_skill_stats()
+            stat_skills = {s["skill"] for s in db.get_skill_stats()}
+            self.assertEqual(stat_skills, {"Python", "FastAPI", "PostgreSQL"})
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+    def test_get_all_extracted_skills_excludes_senior_and_lead_jobs(self):
+        temp_dir = tempfile.mkdtemp(prefix="jhunt_get_sr_")
+        try:
+            db = DatabaseManager(db_path=Path(temp_dir) / "get_sr.db")
+            rows = [
+                ("j_entry", "Junior Developer", "Entry", ["Python"]),
+                ("j_junior", "Backend Developer", "Junior", ["Go"]),
+                ("j_unknown", "Software Engineer", "Unknown", ["Docker"]),
+                ("j_senior", "Backend Developer", "Senior", ["Rust"]),
+                ("j_lead", "Backend Developer", "Lead", ["Elixir"]),
+                ("j_nontech", "Accountant", "Non-Tech", ["Excel"]),
+                ("j_title_sr", "Senior Python Dev", "Unknown", ["Ruby"]),
+            ]
+            for jid, title, level, skills in rows:
+                db.save_job({"id": jid, "title": title, "company": "Co", "url": f"https://x/{jid}"})
+                db.save_extracted_skills(jid, ExtractedJob(job_title=title, company="Co", experience_level=level, must_have_skills=skills))
+
+            extracted = db.get_all_extracted_skills()
+            titles = {j.job_title for j in extracted}
+            self.assertEqual(titles, {"Junior Developer", "Backend Developer", "Software Engineer"})
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 if __name__ == "__main__":

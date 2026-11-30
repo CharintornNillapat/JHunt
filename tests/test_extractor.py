@@ -648,6 +648,14 @@ class TestGeminiExtractor(unittest.TestCase):
         self.assertFalse(is_daily_quota_exhausted("503 Service Unavailable"))
 
 
+    def test_gemini_filter_prompt_targets_entry_level_0_to_2_years(self):
+        import gemini_filter
+
+        self.assertIn("0-2", gemini_filter.PROMPT_HEADER)
+        self.assertIn("3+", gemini_filter.PROMPT_HEADER)
+        self.assertNotIn("\u2014", gemini_filter.PROMPT_HEADER)
+
+
 class TestBatchQueueProcessing(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp(prefix="jhunt_batch_test_")
@@ -777,6 +785,24 @@ class TestBatchQueueProcessing(unittest.TestCase):
 
         self.assertEqual(processed, 1)
         mock_storage.increment_extract_attempts.assert_called_once_with(["job_001"])
+
+
+    def test_process_unprocessed_jobs_skips_senior_titles_without_calling_gemini(self):
+        self._seed([
+            {"id": "sr_001", "title": "Senior Backend Engineer", "company": "Big Co", "url": "https://example.com/sr", "teaser": "5+ years Go"},
+            {"id": "jr_001", "title": "Junior Backend Engineer", "company": "Small Co", "url": "https://example.com/jr", "teaser": "Python"},
+        ])
+        self.extractor.extract_batch.side_effect = self._answer_all
+
+        processed = process_unprocessed_jobs(db=self.db, extractor=self.extractor)
+
+        self.assertEqual(processed, 1)
+        sent = self.extractor.extract_batch.call_args[0][0]
+        self.assertEqual([j["id"] for j in sent], ["jr_001"])
+        sr_skills = self.db.get_extracted_skills("sr_001")
+        self.assertIsNotNone(sr_skills)
+        self.assertEqual(sr_skills.experience_level, "Senior")
+        self.assertEqual(sr_skills.must_have_skills, [])
 
 
 if __name__ == "__main__":

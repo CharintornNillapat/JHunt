@@ -42,13 +42,25 @@ from state_manager import StateManager
 logger = logging.getLogger("JHunt")
 logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname)s] %(message)s")
 
-DEFAULT_KEYWORDS = "python developer,data engineer"
+DEFAULT_KEYWORDS = (
+    "software engineer,backend developer,frontend developer,"
+    "full stack developer,data engineer,ai engineer,devops engineer,qa automation"
+)
 DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.8-flash")
 DEFAULT_EXTRACTION_LIMIT = 10
 DEFAULT_TITLE_FILTER = (
-    "python,django,fastapi,data,software,backend,programmer,developer,"
-    "engineer,analyst,devops,cloud,fullstack,full stack,นักพัฒนา,"
+    "python,django,fastapi,data,software,backend,frontend,front end,programmer,developer,"
+    "engineer,analyst,devops,cloud,fullstack,full stack,qa,quality assurance,test automation,"
+    "sdet,ai,ml,machine learning,react,node,golang,mobile,flutter,นักพัฒนา,"
     "โปรแกรมเมอร์,วิศวกร,นักวิเคราะห์"
+)
+ROTATION_ROLES = (
+    StandardRole.BACKEND.value,
+    StandardRole.FRONTEND.value,
+    StandardRole.FULLSTACK.value,
+    StandardRole.DATA_ENGINEER.value,
+    StandardRole.AI_ML.value,
+    StandardRole.DEVOPS_CLOUD.value,
 )
 
 
@@ -100,7 +112,7 @@ def run_scrapers(
     """
     all_jobs: list[RawJob] = []
     scrapers = get_active_scrapers()
-    keywords = config.get("keywords") or ["python developer", "data engineer"]
+    keywords = config.get("keywords") or _csv_env("SEARCH_KEYWORDS", DEFAULT_KEYWORDS)
 
     known_ids: set[str] = set()
     if state is not None and hasattr(state, "_seen"):
@@ -138,12 +150,56 @@ def notify_jobs(jobs: list[dict], notifier: TelegramNotifier, state: StateManage
         if success:
             sent += 1
         else:
-            print(f"[Main] Failed to send alert for job ID: {job['id']} — will retry next run")
+            print(f"[Main] Failed to send alert for job ID: {job['id']}: will retry next run")
             state.unmark(job["id"])
     return sent
 
 
 # ── Subcommand Implementations ────────────────────────────────────────────────
+
+
+def select_next_role(storage: Any, explicit_role: Optional[str] = None) -> str:
+    """Returns explicit_role when set, else rotates across ROTATION_ROLES by lowest saved count."""
+    if explicit_role and explicit_role.strip():
+        return explicit_role.strip()
+
+    counts = {role: 0 for role in ROTATION_ROLES}
+    role_lookup = {role.lower(): role for role in ROTATION_ROLES}
+    if storage is not None and hasattr(storage, "get_generated_projects"):
+        try:
+            projects = storage.get_generated_projects(limit=200)
+        except Exception:
+            projects = []
+        if isinstance(projects, (list, tuple)):
+            for proj in projects:
+                if isinstance(proj, dict):
+                    raw_role = str(proj.get("role") or "").strip().lower()
+                    canonical = role_lookup.get(raw_role)
+                    if canonical:
+                        counts[canonical] += 1
+
+    return min(ROTATION_ROLES, key=lambda r: counts[r])
+
+
+def _existing_blueprint_context(storage: Any) -> tuple[List[str], List[str]]:
+    """Collects recent blueprint titles and domains from storage for prompt diversity."""
+    titles: List[str] = []
+    domains: List[str] = []
+    if storage is not None and hasattr(storage, "get_generated_projects"):
+        try:
+            projects = storage.get_generated_projects(limit=200)
+        except Exception:
+            projects = []
+        if isinstance(projects, (list, tuple)):
+            for proj in projects:
+                if isinstance(proj, dict):
+                    title = str(proj.get("title") or "").strip()
+                    domain = str(proj.get("domain") or "").strip()
+                    if title:
+                        titles.append(title)
+                    if domain:
+                        domains.append(domain)
+    return titles, domains
 
 
 def run_alert_pipeline(
@@ -243,7 +299,7 @@ def run_analyze_pipeline(
                 print(f"  • {c.tech_a} + {c.tech_b:<15} ({c.count} pairs)")
 
         # Select role for portfolio ideation
-        role = target_role or StandardRole.BACKEND.value
+        role = select_next_role(active_storage, explicit_role=target_role)
         dominant_stack = analyzer.get_dominant_stack_for_role(role)
         print(f"\nGenerating Blueprint for Role: '{role}'")
         print(f"Dominant Stack: {', '.join(dominant_stack)}")
@@ -253,10 +309,16 @@ def run_analyze_pipeline(
             model=config.get("gemini_model"),
         )
         exporter = MarkdownExporter(export_dir=config.get("export_dir"), storage=active_storage)
+        existing_titles, existing_domains = _existing_blueprint_context(active_storage)
 
-        spec = engine.generate_project_spec(target_role=role, tech_stack=dominant_stack)
+        spec = engine.generate_project_spec(
+            target_role=role,
+            tech_stack=dominant_stack,
+            existing_titles=existing_titles,
+            existing_domains=existing_domains,
+        )
         exported_path = exporter.export(
-            spec=spec, target_role=role, skip_if_saved=IdeationEngine.is_fallback(spec)
+            spec=spec, target_role=role, skip_if_saved=True
         )
         if exported_path is None:
             print(f"\n[Main] Gemini unavailable and curated blueprint '{spec.title}' is already saved; nothing new to export.")
@@ -315,9 +377,16 @@ def run_full_pipeline(
         results["scraped"] = len(raw_jobs)
         print(f"[Main] Total raw jobs scraped: {len(raw_jobs)}")
 
-        # Step 1.5: Salary Intelligence & Compensation Parser
+        # Step 2: Filter before storage (filter_new_jobs marks seen first)
+        new_jobs = state.filter_new_jobs(raw_jobs)
+        relevant_jobs = state.filter_relevant_jobs(new_jobs, config["title_filter"])
+        junior_jobs = state.filter_by_seniority(relevant_jobs)
+        local_jobs = state.filter_by_location(junior_jobs)
+        final_jobs = filter_semantically(local_jobs, config)
+
+        # Step 2.5: Salary Intelligence & Compensation Parser on filtered jobs
         from src.extractor.salary_parser import parse_salary
-        for job in raw_jobs:
+        for job in final_jobs:
             if job.get("min_salary") is None and job.get("max_salary") is None:
                 min_s, max_s, curr = parse_salary(
                     raw_salary_text=job.get("salary"),
@@ -327,24 +396,18 @@ def run_full_pipeline(
                 job["max_salary"] = max_s
                 job["currency"] = curr
 
-        # Step 2: Store in active storage (Single Source of Truth)
-        stored_count = active_storage.save_jobs(raw_jobs)
-        results["new_stored"] = stored_count
-        storage_type = "Turso cloud" if getattr(active_storage, "is_available", False) else "local SQLite"
-        print(f"[Main] Newly stored in database ({storage_type}): {stored_count} jobs.")
-
-        # Step 3: Filter for immediate alert
-        new_jobs = state.filter_new_jobs(raw_jobs)
-        relevant_jobs = state.filter_relevant_jobs(new_jobs, config["title_filter"])
-        junior_jobs = state.filter_by_seniority(relevant_jobs)
-        local_jobs = state.filter_by_location(junior_jobs)
-        final_jobs = filter_semantically(local_jobs, config)
-
+        # Step 3: Notify via Telegram and persist seen state
         if final_jobs and notifier:
             results["alerted"] = notify_jobs(final_jobs, notifier, state)
         state.save()  # alerts are out; don't make dedupe depend on the slow Gemini stages
 
-        # Step 4: Structured LLM Extraction on unprocessed jobs (enforce default cap)
+        # Step 4: Store only Entry-level / Junior filtered jobs in active storage
+        stored_count = active_storage.save_jobs(final_jobs)
+        results["new_stored"] = stored_count
+        storage_type = "Turso cloud" if getattr(active_storage, "is_available", False) else "local SQLite"
+        print(f"[Main] Newly stored in database ({storage_type}): {stored_count} jobs.")
+
+        # Step 5: Structured LLM Extraction on unprocessed jobs (enforce default cap)
         extraction_limit = limit if limit is not None else DEFAULT_EXTRACTION_LIMIT
         extractor = GeminiExtractor(
             api_key=config.get("gemini_api_key"),
@@ -364,11 +427,11 @@ def run_full_pipeline(
             except Exception as e:
                 print(f"[Main] Warning: Failed to refresh skill_stats rollup: {e}")
 
-        # Step 5: Market Intelligence & Ideation
+        # Step 6: Market Intelligence & Ideation
         analyzer = ClusterAnalyzer(storage=active_storage)
         report = analyzer.generate_market_report()
 
-        role = target_role or StandardRole.BACKEND.value
+        role = select_next_role(active_storage, explicit_role=target_role)
         dominant_stack = analyzer.get_dominant_stack_for_role(role)
 
         engine = IdeationEngine(
@@ -376,11 +439,16 @@ def run_full_pipeline(
             model=config.get("gemini_model"),
         )
         exporter = MarkdownExporter(export_dir=config.get("export_dir"), storage=active_storage)
+        existing_titles, existing_domains = _existing_blueprint_context(active_storage)
 
-        spec = engine.generate_project_spec(target_role=role, tech_stack=dominant_stack)
-        # A curated fallback is saved once; repeating it daily only duplicates rows.
+        spec = engine.generate_project_spec(
+            target_role=role,
+            tech_stack=dominant_stack,
+            existing_titles=existing_titles,
+            existing_domains=existing_domains,
+        )
         exported_path = exporter.export(
-            spec=spec, target_role=role, skip_if_saved=IdeationEngine.is_fallback(spec)
+            spec=spec, target_role=role, skip_if_saved=True
         )
         if exported_path is None:
             print(f"[Main] Gemini unavailable and curated blueprint '{spec.title}' is already saved; skipping export.")
@@ -463,7 +531,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # analyze subcommand
     analyze_parser = subparsers.add_parser("analyze", help="Analyze market database and generate portfolio blueprint")
-    analyze_parser.add_argument("--role", type=str, default="Backend Engineer", help="Role for project blueprint")
+    analyze_parser.add_argument("--role", type=str, default=None, help="Role for project blueprint (auto-rotates when omitted)")
     analyze_parser.add_argument("--limit", type=int, default=None, help="Limit jobs for extraction queue")
 
     # backfill-salaries subcommand
@@ -516,7 +584,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
 
         elif args.command == "analyze":
-            role = getattr(args, "role", "Backend Engineer")
+            role = getattr(args, "role", None)
             limit = getattr(args, "limit", None)
             run_analyze_pipeline(config=config, target_role=role, limit=limit)
             return 0

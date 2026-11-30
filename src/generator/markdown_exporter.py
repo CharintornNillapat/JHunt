@@ -10,8 +10,9 @@ import json
 import os
 import re
 from datetime import date
+from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Iterable, List, Optional, Union
 
 from src.extractor.schemas import ProjectIdeaSpec
 from src.storage.db import DatabaseManager
@@ -20,6 +21,46 @@ from src.storage.db import DatabaseManager
 DEFAULT_EXPORT_DIR = Path(
     r"C:\Users\MRmar\Desktop\Mid years projects\Ideas\Real-world-tech-industrial-insight-for-building-project"
 )
+
+
+_FILLER_TITLE_WORDS = frozenset({
+    "a", "an", "the", "for", "with", "in", "of", "and",
+    "system", "service", "platform", "app", "application", "thailand",
+})
+
+
+def normalize_blueprint_title(title: str) -> str:
+    """Normalizes blueprint title by stripping punctuation, filler words, and extra whitespace."""
+    cleaned = re.sub(r"[^a-z0-9\s]", " ", (title or "").lower())
+    tokens = [tok for tok in cleaned.split() if tok and tok not in _FILLER_TITLE_WORDS]
+    return " ".join(tokens)
+
+
+def is_duplicate_blueprint_title(
+    candidate: str,
+    existing_titles: Iterable[str],
+    threshold: float = 0.82,
+) -> bool:
+    """Returns True if candidate matches or is fuzzy-similar to any existing title."""
+    norm_cand = normalize_blueprint_title(candidate)
+    if not norm_cand:
+        return False
+    cand_tokens = set(norm_cand.split())
+
+    for existing in existing_titles:
+        norm_exist = normalize_blueprint_title(str(existing))
+        if not norm_exist:
+            continue
+        if norm_cand == norm_exist:
+            return True
+        if SequenceMatcher(None, norm_cand, norm_exist).ratio() >= threshold:
+            return True
+        exist_tokens = set(norm_exist.split())
+        if len(cand_tokens) >= 2 and len(exist_tokens) >= 2:
+            union = cand_tokens | exist_tokens
+            if union and (len(cand_tokens & exist_tokens) / len(union)) >= 0.75:
+                return True
+    return False
 
 
 def _slugify(text: str) -> str:
@@ -160,14 +201,27 @@ class MarkdownExporter:
         )
 
     def is_saved(self, title: str) -> bool:
-        """True when a blueprint with this title is already recorded in storage or Turso."""
+        """True when an exact or fuzzy-duplicate blueprint title is already recorded."""
         if self.storage and hasattr(self.storage, "has_generated_project") and self.storage.has_generated_project(title):
             return True
         if self.db and hasattr(self.db, "has_generated_project") and self.db.has_generated_project(title):
             return True
         if self.turso and getattr(self.turso, "is_available", False) and hasattr(self.turso, "has_blueprint") and self.turso.has_blueprint(title):
             return True
-        return False
+
+        saved_titles: List[str] = []
+        for provider in (self.storage, self.db, self.turso):
+            if provider is None or not hasattr(provider, "get_generated_projects"):
+                continue
+            try:
+                rows = provider.get_generated_projects(limit=200)
+            except Exception:
+                continue
+            if isinstance(rows, (list, tuple)):
+                for row in rows:
+                    if isinstance(row, dict) and row.get("title"):
+                        saved_titles.append(str(row["title"]))
+        return bool(saved_titles and is_duplicate_blueprint_title(title, saved_titles))
 
     def export(
         self,

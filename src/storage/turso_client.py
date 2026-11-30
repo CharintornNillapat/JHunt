@@ -771,20 +771,23 @@ class TursoClient:
             return None
 
     def get_all_extracted_skills(self) -> List[ExtractedJob]:
-        """Retrieves all extracted skills across all analyzed jobs from Turso cloud."""
+        """Retrieves all extracted skills across Entry-level / Junior analyzed jobs from Turso cloud."""
         if not self.client:
             return []
+        from src.extractor.seniority import is_senior_title
+
         try:
             rs = self.client.execute(
                 """
                 SELECT s.*, j.title, j.company
                 FROM skills_extracted s
                 JOIN jobs j ON s.job_id = j.id
-                WHERE s.experience_level != 'Non-Tech'
+                WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))
                 ORDER BY s.extracted_at DESC;
                 """
             )
-            return [self._row_to_extracted_job(rs.columns, row) for row in rs.rows]
+            jobs = [self._row_to_extracted_job(rs.columns, row) for row in rs.rows]
+            return [job for job in jobs if is_senior_title(job.job_title) is None]
         except Exception as e:
             logger.warning(f"[TursoClient] Failed to get all extracted skills: {e}")
             return []
@@ -818,6 +821,8 @@ class TursoClient:
             rs = self.client.execute("""
                 SELECT 
                     s.job_id,
+                    j.title,
+                    s.experience_level,
                     s.skill_name,
                     s.category,
                     s.must_have_skills,
@@ -831,7 +836,7 @@ class TursoClient:
                     j.currency
                 FROM skills_extracted s
                 LEFT JOIN jobs j ON s.job_id = j.id
-                WHERE (s.experience_level IS NULL OR s.experience_level != 'Non-Tech')
+                WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))
             """)
             raw_rows = [self._row_to_dict(rs.columns, row) for row in rs.rows]
             stats = aggregate_skill_stats(raw_rows)

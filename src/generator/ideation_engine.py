@@ -14,11 +14,31 @@ from google.genai import types
 
 from src.extractor.gemini_client import BaseGeminiService, DailyQuotaExhaustedError
 from src.extractor.schemas import FailureMode, ProjectIdeaSpec
+from src.storage.schema import canonicalize_skill_name
 
 logger = logging.getLogger(__name__)
 
-IDEATION_SYSTEM_INSTRUCTION = """You design portfolio projects for software engineers applying to companies in Thailand.
-Each project must be buildable and verifiable by one developer on a laptop in two to four weeks.
+BASELINE_NOISE_TOOLS = frozenset({
+    "git", "github", "gitlab", "vs code", "vscode", "bash", "postman", "jira"
+})
+
+
+def clean_target_tech_stack(stack: List[str]) -> List[str]:
+    """Canonicalizes tech stack names, removes baseline noise tools, and dedupes preserving order."""
+    cleaned: List[str] = []
+    seen: set[str] = set()
+    for raw in stack or []:
+        canon = canonicalize_skill_name(str(raw))
+        lower = canon.lower()
+        if not canon or lower in BASELINE_NOISE_TOOLS or lower in seen:
+            continue
+        seen.add(lower)
+        cleaned.append(canon)
+    return cleaned
+
+
+IDEATION_SYSTEM_INSTRUCTION = """You design portfolio projects for entry-level and junior software engineers (0-2 years experience) applying to companies in Thailand.
+Each project must be buildable and verifiable solo on a laptop in 1 to 2 weeks, with difficulty set to 'Beginner' or 'Junior' (never 'Senior' or 'Advanced').
 
 Depth over breadth:
 - Choose ONE core engineering problem and solve it thoroughly. Good examples: crediting a merchant ledger exactly once when PromptPay payment webhooks are retried concurrently; ingesting out-of-order delivery telemetry with a dead-letter table for malformed messages. Every section of the spec must serve that one problem.
@@ -40,6 +60,7 @@ Forbidden:
 - Storing or processing card numbers, CVVs or bank credentials. Use tokenized references or PromptPay transaction ids.
 - Lists of patterns or tools the core problem does not need.
 - Toy CRUD apps (to-do lists, blogs, note takers).
+- Repeating any existing blueprint title or business domain listed in the prompt. Diversify across Thailand industries such as e-commerce, clinic booking, edtech, BTS/MRT transit, SME inventory, restaurant POS, condo management, HR leave tracking, agrotech, and logistics.
 """
 
 _BACKEND_FALLBACK = ProjectIdeaSpec(
@@ -215,8 +236,151 @@ _FRONTEND_FALLBACK = ProjectIdeaSpec(
     difficulty="Intermediate",
 )
 
+_FULLSTACK_FALLBACK = ProjectIdeaSpec(
+    title="Condo Parcel Locker Notification Portal",
+    domain_industry="Residential property operations (Thailand)",
+    core_problem=(
+        "Juristic staff log incoming parcels for condo residents while residents check pickup PINs on mobile. "
+        "Each parcel pickup must verify its one-time code once and prevent double-release."
+    ),
+    target_tech_stack=["TypeScript", "React", "Next.js", "PostgreSQL"],
+    system_boundary=(
+        "One Next.js application (UI and API routes) and one PostgreSQL database. "
+        "Out of scope: Line OA webhook billing, CCTV integration, native mobile apps."
+    ),
+    walking_skeleton=[
+        "Create a parcel intake form that stores room number, tracking code, and a one-time PIN",
+        "Expose GET /api/parcels?room=... so residents view waiting parcels without exposing other rooms",
+        "Implement POST /api/parcels/{id}/pickup with an atomic status check so a PIN works once",
+        "Add unit and Playwright checks for double-pickup conflict handling",
+    ],
+    contracts=(
+        "`POST /api/parcels` returns 201 `{id, pickupCode}`; `POST /api/parcels/{id}/pickup` "
+        "returns 200 `{status: 'picked_up'}` or 409 `{status: 'already_picked_up'}`."
+    ),
+    database_schema=(
+        "`parcels(id UUID PRIMARY KEY, room_no TEXT NOT NULL, tracking_no TEXT UNIQUE, "
+        "pin_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'WAITING', picked_up_at TIMESTAMPTZ NULL)`."
+    ),
+    failure_modes=[
+        FailureMode(
+            failure="Two staff members submit the pickup confirmation at the same moment",
+            recovery="Run UPDATE parcels SET status='PICKED_UP' WHERE id=? AND status='WAITING'; return 409 when 0 rows update",
+        ),
+        FailureMode(
+            failure="A courier scans the same tracking barcode twice",
+            recovery="Enforce UNIQUE(tracking_no) and return the existing parcel record idempotently",
+        ),
+    ],
+    acceptance_tests=[
+        "Playwright: logging a parcel shows it on the resident lookup view and clears after pickup",
+        "pytest/Vitest: two concurrent pickup requests yield one 200 and one 409 response",
+        "Vitest: duplicate tracking number submission creates only 1 database row",
+    ],
+    out_of_scope=["Line OA push notifications", "OCR label scanning", "Multi-building admin federation"],
+    difficulty="Junior",
+)
+
+_AI_ML_FALLBACK = ProjectIdeaSpec(
+    title="Thai SME Invoice Extraction & Validation Queue",
+    domain_industry="SME accounting automation (Thailand)",
+    core_problem=(
+        "Accounting teams upload Thai and English supplier invoices that contain noisy OCR totals. "
+        "Each parsed invoice must pass arithmetic sum checks before entering the approved ledger."
+    ),
+    target_tech_stack=["Python", "FastAPI", "PyTorch", "PostgreSQL"],
+    system_boundary=(
+        "One FastAPI inference service and one PostgreSQL database. "
+        "Out of scope: bank ERP sync, e-Tax XML signing, distributed GPU clusters."
+    ),
+    walking_skeleton=[
+        "POST /invoices accepts parsed line items and stores raw extractions in PostgreSQL",
+        "Validate subtotal + 7% VAT == grand_total and route mismatches to needs_review",
+        "Add idempotent file SHA-256 deduplication so re-uploading an invoice does not duplicate rows",
+        "Expose GET /invoices/review for human correction and approval",
+    ],
+    contracts=(
+        "`POST /invoices` accepts `{file_hash, vendor_tax_id, lines, vat_satang, total_satang}` "
+        "and returns 200 `{id, status: 'verified' | 'needs_review'}` or 503 on DB error."
+    ),
+    database_schema=(
+        "`invoices(id BIGSERIAL PRIMARY KEY, file_hash TEXT UNIQUE NOT NULL, status TEXT NOT NULL, "
+        "total_satang BIGINT NOT NULL, created_at TIMESTAMPTZ)`; `invoice_lines(id BIGSERIAL, invoice_id BIGINT REFERENCES invoices)`."
+    ),
+    failure_modes=[
+        FailureMode(
+            failure="OCR misreads a digit so line items do not match the printed total",
+            recovery="Arithmetic check flags status='needs_review' instead of writing an unverified ledger total",
+        ),
+        FailureMode(
+            failure="The client retries the same invoice upload after a network drop",
+            recovery="ON CONFLICT (file_hash) DO NOTHING returns the stored invoice id without duplicating lines",
+        ),
+    ],
+    acceptance_tests=[
+        "pytest: uploading an invoice whose VAT arithmetic fails sets status='needs_review'",
+        "pytest: uploading the same file_hash 10 times produces exactly 1 row in invoices",
+        "pytest: approving a reviewed invoice transitions status atomically to 'verified'",
+    ],
+    out_of_scope=["e-Tax Revenue Department submission", "Multi-tenant SSO", "Distributed model training"],
+    difficulty="Junior",
+)
+
+_DEVOPS_FALLBACK = ProjectIdeaSpec(
+    title="Zero-Downtime Env Config & Health Gate Runner",
+    domain_industry="Internal developer tooling (Thailand)",
+    core_problem=(
+        "Small engineering teams break staging deployments with missing environment keys or unhealthy migrations. "
+        "A lightweight release gate must validate config contracts and roll back traffic before switching active containers."
+    ),
+    target_tech_stack=["Python", "Docker", "PostgreSQL", "CI/CD"],
+    system_boundary=(
+        "One Python CLI/service and one PostgreSQL state store running locally via Docker Compose. "
+        "Out of scope: Kubernetes operators, multi-cloud Terraform orchestration, service meshes."
+    ),
+    walking_skeleton=[
+        "Parse a deployment manifest and verify all required environment keys are non-empty",
+        "Run a pre-switch HTTP /health probe against a candidate Docker container",
+        "Record each release attempt in releases with an atomic active pointer update",
+        "Add automatic rollback to the previous release version when the smoke probe fails",
+    ],
+    contracts=(
+        "CLI `gate deploy --manifest release.json` exits 0 on verified switch, 2 on config validation error, "
+        "and 1 after rolling back on failed health checks."
+    ),
+    database_schema=(
+        "`releases(id BIGSERIAL PRIMARY KEY, version TEXT NOT NULL, status TEXT NOT NULL, "
+        "is_active BOOLEAN NOT NULL DEFAULT FALSE, created_at TIMESTAMPTZ)` with a partial unique index on active=true."
+    ),
+    failure_modes=[
+        FailureMode(
+            failure="Candidate container passes build but fails /health during startup",
+            recovery="Keep previous container active and mark candidate release status='ROLLED_BACK' in an independent transaction",
+        ),
+        FailureMode(
+            failure="Deployment script crashes mid-switch",
+            recovery="Partial unique index guarantees at most one active release row at any point",
+        ),
+    ],
+    acceptance_tests=[
+        "pytest: manifest with whitespace-only required secret exits 2 before launching any container",
+        "pytest: failing health probe leaves previous release active and marks failed release ROLLED_BACK",
+        "pytest: concurrent deploy triggers (asyncio.gather / threads) allow only 1 active release row",
+    ],
+    out_of_scope=["Kubernetes cluster autoscaling", "Multi-region DNS failover", "Secret vault HSM hardware"],
+    difficulty="Junior",
+)
+
 FALLBACK_TITLES = frozenset(
-    spec.title for spec in (_BACKEND_FALLBACK, _DATA_FALLBACK, _FRONTEND_FALLBACK)
+    spec.title
+    for spec in (
+        _BACKEND_FALLBACK,
+        _DATA_FALLBACK,
+        _FRONTEND_FALLBACK,
+        _FULLSTACK_FALLBACK,
+        _AI_ML_FALLBACK,
+        _DEVOPS_FALLBACK,
+    )
 )
 
 
@@ -233,6 +397,8 @@ class IdeationEngine(BaseGeminiService):
         target_role: str,
         tech_stack: List[str],
         domain_hint: Optional[str] = None,
+        existing_titles: Optional[List[str]] = None,
+        existing_domains: Optional[List[str]] = None,
     ) -> ProjectIdeaSpec:
         """
         Returns a model-generated spec, or a curated archetype when Gemini is
@@ -242,19 +408,37 @@ class IdeationEngine(BaseGeminiService):
             logger.warning("[IdeationEngine] No Gemini API client configured; using curated archetype spec.")
             return self._build_fallback_spec(target_role, tech_stack, domain_hint)
 
-        domain_clause = f"Business domain: {domain_hint}." if domain_hint else "Pick a Thailand business domain where the problem genuinely occurs."
+        domain_clause = f"Business domain: {domain_hint}." if domain_hint else "Pick a fresh Thailand business domain where the problem genuinely occurs."
+        exclusion_lines: List[str] = []
+        recent_titles = [str(t).strip() for t in (existing_titles or []) if str(t).strip()][:30]
+        if recent_titles:
+            exclusion_lines.append("Avoid repeating these existing titles: " + "; ".join(recent_titles))
+        unique_domains: List[str] = []
+        seen_domains: set[str] = set()
+        for d in existing_domains or []:
+            ds = str(d).strip()
+            if ds and ds.lower() not in seen_domains:
+                seen_domains.add(ds.lower())
+                unique_domains.append(ds)
+                if len(unique_domains) >= 15:
+                    break
+        if unique_domains:
+            exclusion_lines.append("Avoid repeating these recent domains: " + "; ".join(unique_domains))
+        exclusion_block = ("\n" + "\n".join(exclusion_lines)) if exclusion_lines else ""
+
         user_prompt = (
             f"Target role: {target_role}\n"
             f"Most requested stack in current Thailand job postings for this role: {', '.join(tech_stack)}\n"
-            f"{domain_clause}\n\n"
-            "Design one portfolio project spec following the rules."
+            f"{domain_clause}"
+            f"{exclusion_block}\n\n"
+            "Design one entry-level/junior (0-2 years) portfolio project spec following the rules."
         )
 
         config = types.GenerateContentConfig(
             system_instruction=IDEATION_SYSTEM_INSTRUCTION,
             response_mime_type="application/json",
             response_schema=ProjectIdeaSpec,
-            temperature=0.2,
+            temperature=0.7,
         )
 
         try:
@@ -266,11 +450,7 @@ class IdeationEngine(BaseGeminiService):
             return self._build_fallback_spec(target_role, tech_stack, domain_hint)
 
         if getattr(spec, "target_tech_stack", None):
-            cleaned_stack = []
-            for t in spec.target_tech_stack:
-                cleaned = re.sub(r"\s+v?\d+(?:\.\d+)*$", "", t).strip()
-                cleaned_stack.append(cleaned or t)
-            spec.target_tech_stack = cleaned_stack
+            spec.target_tech_stack = clean_target_tech_stack(spec.target_tech_stack)
 
         return spec
 
@@ -282,7 +462,13 @@ class IdeationEngine(BaseGeminiService):
     ) -> ProjectIdeaSpec:
         """Curated archetype for offline use or API outages, picked by role."""
         role_lower = target_role.lower()
-        if "data" in role_lower:
+        if "fullstack" in role_lower or "full stack" in role_lower or "full-stack" in role_lower:
+            base = _FULLSTACK_FALLBACK
+        elif "ai" in role_lower or "ml" in role_lower or "vision" in role_lower:
+            base = _AI_ML_FALLBACK
+        elif "devops" in role_lower or "cloud" in role_lower or "platform" in role_lower:
+            base = _DEVOPS_FALLBACK
+        elif "data" in role_lower:
             base = _DATA_FALLBACK
         elif "frontend" in role_lower:
             base = _FRONTEND_FALLBACK

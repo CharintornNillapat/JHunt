@@ -15,6 +15,7 @@ from google.genai import types
 
 from src.extractor.gemini_client import BaseGeminiService, DailyQuotaExhaustedError
 from src.extractor.schemas import BatchExtractedJob, ExtractedJob
+from src.extractor.seniority import is_senior_title
 from src.extractor.text_cleaner import clean_job_description
 from src.extractor.text_sanitizer import build_sanitized_job_prompt
 
@@ -92,10 +93,10 @@ Extraction Rules:
    - tools: Message brokers, CI/CD, orchestration, and developer utilities (e.g. Git, Kafka, GitHub Actions, Airflow).
 3. Experience level classification:
    - 'Entry' (0-1 years / New Grad)
-   - 'Junior' (1-3 years)
-   - 'Mid' (3-5 years)
+   - 'Junior' (1-2 years)
+   - 'Mid' (3-4 years)
    - 'Senior' (5+ years)
-   - 'Lead' (Staff, Principal, Team Lead)
+   - 'Lead' (Staff, Principal, Team Lead, Architect, Manager)
    - 'Unknown' (If unspecified)
 4. Strict truthfulness: Only extract skills that are explicitly mentioned or clearly required in that posting's own text.
 """
@@ -187,15 +188,22 @@ def process_unprocessed_jobs(
 
     tech_jobs: List[Dict[str, Any]] = []
     for job in unprocessed:
-        if is_tech_job(job):
-            tech_jobs.append(job)
-            continue
         title, company = job.get("title", ""), job.get("company", "")
-        logger.info(f"[BatchExtractor] Skipping non-tech job: '{title}' ({company})")
-        non_tech_extracted = ExtractedJob(job_title=title, company=company, experience_level="Non-Tech")
-        active_storage.save_extracted_skills(str(job["id"]), non_tech_extracted)
-        if turso and turso is not active_storage:
-            turso.sync_extracted_skills({"job_id": str(job["id"]), "extracted": non_tech_extracted})
+        if not is_tech_job(job):
+            logger.info(f"[BatchExtractor] Skipping non-tech job: '{title}' ({company})")
+            non_tech_extracted = ExtractedJob(job_title=title, company=company, experience_level="Non-Tech")
+            active_storage.save_extracted_skills(str(job["id"]), non_tech_extracted)
+            if turso and turso is not active_storage:
+                turso.sync_extracted_skills({"job_id": str(job["id"]), "extracted": non_tech_extracted})
+            continue
+        if is_senior_title(str(title)) is not None:
+            logger.info(f"[BatchExtractor] Skipping senior-titled job: '{title}' ({company})")
+            senior_extracted = ExtractedJob(job_title=title, company=company, experience_level="Senior")
+            active_storage.save_extracted_skills(str(job["id"]), senior_extracted)
+            if turso and turso is not active_storage:
+                turso.sync_extracted_skills({"job_id": str(job["id"]), "extracted": senior_extracted})
+            continue
+        tech_jobs.append(job)
 
     if limit is not None and limit > 0:
         tech_jobs = tech_jobs[:limit]

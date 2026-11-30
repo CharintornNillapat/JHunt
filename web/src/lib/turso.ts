@@ -2,13 +2,28 @@ import "server-only";
 import { cache } from "react";
 import { createClient, type Client } from "@libsql/client";
 import { formatDate, parseTechStack } from "./format";
+import {
+  canonicalizeSkill,
+  classifySkillCategory,
+  cleanBlueprintTechStack,
+  computeSkillPercentage,
+  dedupeProjects,
+  isExcludedExperienceLevel,
+  isNonEngineeringSkill,
+  isSeniorTitle,
+  mergeSkillStatsRows,
+  type RawSkillStatRow,
+} from "./market-helpers";
 
-export { formatDate, parseTechStack };
+export { formatDate, parseTechStack, canonicalizeSkill };
 
 export const FALLBACK_BLUEPRINT_TITLES = new Set([
   "Idempotent PromptPay Webhook Processor",
   "Delivery Telemetry Ingestion with a Dead-Letter Table",
   "Offline-Tolerant Delivery Dispatch Board",
+  "Condo Parcel Locker Notification Portal",
+  "Thai SME Invoice Extraction & Validation Queue",
+  "Zero-Downtime Env Config & Health Gate Runner",
 ]);
 
 // Mirrors the generated_projects columns in src/storage/schema.py (shared by SQLite and Turso).
@@ -61,36 +76,38 @@ export async function getAllProjects(): Promise<GeneratedProject[]> {
     let hasProvenanceCol = true;
     try {
       result = await turso.execute(
-        "SELECT id, title, role, difficulty, domain, tech_stack, spec_markdown, provenance, created_at FROM generated_projects WHERE id IN (SELECT MAX(id) FROM generated_projects GROUP BY title) ORDER BY created_at DESC"
+        "SELECT id, title, role, difficulty, domain, tech_stack, spec_markdown, provenance, created_at FROM generated_projects WHERE id IN (SELECT MAX(id) FROM generated_projects GROUP BY title) ORDER BY created_at DESC, id DESC"
       );
     } catch (queryErr) {
       const errStr = String(queryErr);
       if (errStr.includes("no such column: provenance")) {
         hasProvenanceCol = false;
         result = await turso.execute(
-          "SELECT id, title, role, difficulty, domain, tech_stack, spec_markdown, created_at FROM generated_projects WHERE id IN (SELECT MAX(id) FROM generated_projects GROUP BY title) ORDER BY created_at DESC"
+          "SELECT id, title, role, difficulty, domain, tech_stack, spec_markdown, created_at FROM generated_projects WHERE id IN (SELECT MAX(id) FROM generated_projects GROUP BY title) ORDER BY created_at DESC, id DESC"
         );
       } else {
         throw queryErr;
       }
     }
 
-    return result.rows.map((row) => {
+    const mapped = result.rows.map((row) => {
       const title = String(row.title ?? "");
       const rawProvenance = hasProvenanceCol && row.provenance != null ? String(row.provenance).trim() : "";
       const provenance = rawProvenance || (FALLBACK_BLUEPRINT_TITLES.has(title) ? "fallback" : "llm");
+      const cleanedStack = cleanBlueprintTechStack(String(row.tech_stack ?? ""));
       return {
         id: Number(row.id),
         title,
         role: String(row.role ?? ""),
         difficulty: String(row.difficulty ?? "Intermediate"),
         domain: String(row.domain ?? ""),
-        tech_stack: String(row.tech_stack ?? ""),
+        tech_stack: JSON.stringify(cleanedStack),
         spec_markdown: String(row.spec_markdown ?? ""),
         provenance,
         created_at: String(row.created_at ?? ""),
       };
     });
+    return dedupeProjects(mapped);
   } catch (err) {
     console.error("[Turso] Could not fetch projects:", err);
     return [];
@@ -133,13 +150,14 @@ export const getProjectById = cache(async (id: string | number): Promise<Generat
     const title = String(row.title ?? "");
     const rawProvenance = hasProvenanceCol && row.provenance != null ? String(row.provenance).trim() : "";
     const provenance = rawProvenance || (FALLBACK_BLUEPRINT_TITLES.has(title) ? "fallback" : "llm");
+    const cleanedStack = cleanBlueprintTechStack(String(row.tech_stack ?? ""));
     return {
       id: Number(row.id),
       title,
       role: String(row.role ?? ""),
       difficulty: String(row.difficulty ?? "Intermediate"),
       domain: String(row.domain ?? ""),
-      tech_stack: String(row.tech_stack ?? ""),
+      tech_stack: JSON.stringify(cleanedStack),
       spec_markdown: String(row.spec_markdown ?? ""),
       provenance,
       created_at: String(row.created_at ?? ""),
@@ -173,6 +191,67 @@ export interface MarketAnalytics {
   top_compensated_skills: CompensatedSkillItem[];
 }
 
+function aggregateCompensationRows(
+  rows: ReadonlyArray<Record<string, unknown>>
+): {
+  list: CompensatedSkillItem[];
+  map: Map<string, { avgSalary: number; sampleCount: number }>;
+} {
+  const grouped = new Map<
+    string,
+    { canonical: string; jobSalaries: Map<string, number> }
+  >();
+
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (isExcludedExperienceLevel(row.experience_level != null ? String(row.experience_level) : null)) {
+      continue;
+    }
+    if (isSeniorTitle(row.job_title != null ? String(row.job_title) : null) !== null) {
+      continue;
+    }
+    const midSalary = Number(row.mid_salary ?? 0);
+    if (!Number.isFinite(midSalary) || midSalary <= 0) {
+      continue;
+    }
+    const { canonical, lower } = canonicalizeSkill(String(row.skill_name ?? ""));
+    if (!lower || isNonEngineeringSkill(canonical)) {
+      continue;
+    }
+
+    const jobKey = String(row.job_id ?? `row_${i}`);
+    let entry = grouped.get(lower);
+    if (!entry) {
+      entry = { canonical, jobSalaries: new Map<string, number>() };
+      grouped.set(lower, entry);
+    }
+    if (!entry.jobSalaries.has(jobKey)) {
+      entry.jobSalaries.set(jobKey, midSalary);
+    }
+  }
+
+  const list: CompensatedSkillItem[] = [];
+  const map = new Map<string, { avgSalary: number; sampleCount: number }>();
+  for (const [lower, entry] of grouped.entries()) {
+    const sampleCount = entry.jobSalaries.size;
+    if (sampleCount < 5) continue;
+    let sum = 0;
+    for (const sal of entry.jobSalaries.values()) {
+      sum += sal;
+    }
+    const avgSalary = Math.round(sum / sampleCount);
+    list.push({
+      skill: entry.canonical,
+      avg_salary: avgSalary,
+      sample_count: sampleCount,
+    });
+    map.set(lower, { avgSalary, sampleCount });
+  }
+
+  list.sort((a, b) => b.avg_salary - a.avg_salary);
+  return { list, map };
+}
+
 export async function getMarketAnalytics(): Promise<MarketAnalytics | null> {
   if (!turso) {
     console.warn("[Turso] getMarketAnalytics: Client is not configured. Missing TURSO_DATABASE_URL.");
@@ -180,68 +259,78 @@ export async function getMarketAnalytics(): Promise<MarketAnalytics | null> {
   }
 
   try {
-    const [jobsRes, blueprintsRes, skillStatsRes] = await Promise.allSettled([
-      turso.execute("SELECT COUNT(*) AS total FROM jobs"),
-      turso.execute("SELECT COUNT(DISTINCT title) AS total FROM generated_projects"),
+    const [analyzedJobsRes, projectsRes, skillStatsRes] = await Promise.allSettled([
+      turso.execute(
+        `SELECT s.job_id, s.experience_level, j.title
+         FROM skills_extracted s
+         LEFT JOIN jobs j ON s.job_id = j.id
+         WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))`
+      ),
+      getAllProjects(),
       turso.execute(
         "SELECT skill, category, job_count, salary_count, avg_salary_thb FROM skill_stats ORDER BY job_count DESC"
       ),
     ]);
 
-    const totalJobsCount =
-      jobsRes.status === "fulfilled" && jobsRes.value.rows[0]?.total
-        ? Number(jobsRes.value.rows[0].total)
-        : 0;
-
-    const totalBlueprintsCount =
-      blueprintsRes.status === "fulfilled" && blueprintsRes.value.rows[0]?.total
-        ? Number(blueprintsRes.value.rows[0].total)
-        : 0;
-
-    // Fast path: If pre-aggregated skill_stats has data, serve directly without scanning raw skills
-    if (skillStatsRes.status === "fulfilled" && skillStatsRes.value.rows.length > 0) {
-      const statsRows = skillStatsRes.value.rows;
-      let totalSkillMentions = 0;
-      for (const r of statsRows) {
-        totalSkillMentions += Number(r.job_count ?? 0);
+    let analyzedJobsRows =
+      analyzedJobsRes.status === "fulfilled" ? analyzedJobsRes.value.rows : [];
+    if (analyzedJobsRes.status === "rejected") {
+      try {
+        const legacyAnalyzed = await turso.execute(
+          "SELECT job_id, experience_level FROM skills_extracted WHERE (experience_level IS NULL OR LOWER(experience_level) NOT IN ('non-tech', 'senior', 'lead'))"
+        );
+        analyzedJobsRows = legacyAnalyzed.rows;
+      } catch {
+        analyzedJobsRows = [];
       }
+    }
 
-      const partitionCategory = (cat: string): MarketMetricItem[] => {
-        return statsRows
-          .filter((r) => r.category === cat)
-          .map((r) => ({
-            name: String(r.skill ?? ""),
-            count: Number(r.job_count ?? 0),
-            percentage:
-              totalJobsCount > 0 ? Math.round((Number(r.job_count ?? 0) / totalJobsCount) * 100) : 0,
-          }))
-          .sort((a, b) => b.count - a.count)
-          .slice(0, 8);
-      };
+    const analyzedJobIds = new Set<string>();
+    let analyzedRowCount = 0;
+    for (const r of analyzedJobsRows) {
+      if (isExcludedExperienceLevel(r.experience_level != null ? String(r.experience_level) : null)) {
+        continue;
+      }
+      if (isSeniorTitle(r.title != null ? String(r.title) : null) !== null) {
+        continue;
+      }
+      const jid = r.job_id != null ? String(r.job_id) : "";
+      if (jid) {
+        analyzedJobIds.add(jid);
+      } else {
+        analyzedRowCount += 1;
+      }
+    }
+    const analyzedJobsCount = analyzedJobIds.size + analyzedRowCount;
+    const totalBlueprintsCount =
+      projectsRes.status === "fulfilled" ? projectsRes.value.length : 0;
 
-      const topCompensatedSkills: CompensatedSkillItem[] = statsRows
-        .filter((r) => Number(r.salary_count ?? 0) >= 5 && Number(r.avg_salary_thb ?? 0) > 0)
-        .map((r) => ({
-          skill: String(r.skill ?? ""),
-          avg_salary: Number(r.avg_salary_thb ?? 0),
-          sample_count: Number(r.salary_count ?? 0),
-        }))
-        .sort((a, b) => b.avg_salary - a.avg_salary)
-        .slice(0, 10);
+    // Fast path: merge pre-aggregated skill_stats with analyzed Entry/Junior denominator
+    if (skillStatsRes.status === "fulfilled" && skillStatsRes.value.rows.length > 0) {
+      const statsRows: RawSkillStatRow[] = skillStatsRes.value.rows.map((r) => ({
+        skill: String(r.skill ?? ""),
+        category: r.category != null ? String(r.category) : null,
+        job_count: Number(r.job_count ?? 0),
+        salary_count: r.salary_count != null ? Number(r.salary_count) : null,
+        avg_salary_thb: r.avg_salary_thb != null ? Number(r.avg_salary_thb) : null,
+      }));
+      const merged = mergeSkillStatsRows(statsRows, analyzedJobsCount);
+      const maxCount = statsRows.reduce((m, r) => Math.max(m, Number(r.job_count ?? 0)), 0);
+      const denominator = analyzedJobsCount || maxCount;
 
       console.log(
-        `[Turso] getMarketAnalytics: Loaded pre-aggregated skill_stats with ${statsRows.length} skills (${totalSkillMentions} total mentions across ${totalJobsCount} jobs).`
+        `[Turso] getMarketAnalytics: Loaded pre-aggregated skill_stats with ${statsRows.length} rows (${merged.totalSkillMentions} total mentions across ${denominator} analyzed jobs).`
       );
 
       return {
-        totalJobs: totalJobsCount,
-        totalSkills: totalSkillMentions,
+        totalJobs: denominator,
+        totalSkills: merged.totalSkillMentions,
         totalBlueprints: totalBlueprintsCount,
-        languages: partitionCategory("language"),
-        clouds: partitionCategory("cloud"),
-        databases: partitionCategory("database"),
-        frameworks: partitionCategory("framework"),
-        top_compensated_skills: topCompensatedSkills,
+        languages: merged.languages,
+        clouds: merged.clouds,
+        databases: merged.databases,
+        frameworks: merged.frameworks,
+        top_compensated_skills: merged.topCompensatedSkills,
       };
     }
 
@@ -249,32 +338,33 @@ export async function getMarketAnalytics(): Promise<MarketAnalytics | null> {
     console.warn("[Turso] getMarketAnalytics: skill_stats is empty or unavailable; falling back to raw skills_extracted scan.");
     const [skillsRes, compRes] = await Promise.allSettled([
       turso.execute(
-        "SELECT * FROM skills_extracted WHERE (experience_level IS NULL OR experience_level != 'Non-Tech')"
+        `SELECT s.*, j.title AS job_title
+         FROM skills_extracted s
+         LEFT JOIN jobs j ON s.job_id = j.id
+         WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))`
       ),
       turso.execute(`
-        SELECT 
+        SELECT
+          s.job_id,
           s.skill_name,
-          COUNT(DISTINCT j.id) as sample_count,
-          ROUND(AVG((j.min_salary + j.max_salary) / 2)) as avg_salary
+          s.experience_level,
+          j.title AS job_title,
+          ((j.min_salary + j.max_salary) / 2.0) AS mid_salary
         FROM skills_extracted s
         JOIN jobs j ON s.job_id = j.id
-        WHERE j.min_salary IS NOT NULL 
-          AND j.max_salary IS NOT NULL 
+        WHERE j.min_salary IS NOT NULL
+          AND j.max_salary IS NOT NULL
           AND j.currency = 'THB'
           AND s.skill_name IS NOT NULL
-          AND (s.experience_level IS NULL OR s.experience_level != 'Non-Tech')
-        GROUP BY s.skill_name
-        HAVING sample_count >= 5
-        ORDER BY avg_salary DESC
-        LIMIT 10;
+          AND (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))
       `),
     ]);
 
-    if (jobsRes.status === "rejected") {
-      console.error("[Turso] getMarketAnalytics: Failed to query total jobs:", jobsRes.reason);
+    if (analyzedJobsRes.status === "rejected") {
+      console.error("[Turso] getMarketAnalytics: Failed to query analyzed jobs:", analyzedJobsRes.reason);
     }
-    if (blueprintsRes.status === "rejected") {
-      console.error("[Turso] getMarketAnalytics: Failed to query total blueprints:", blueprintsRes.reason);
+    if (projectsRes.status === "rejected") {
+      console.error("[Turso] getMarketAnalytics: Failed to query blueprints:", projectsRes.reason);
     }
     if (skillsRes.status === "rejected") {
       console.warn("[Turso] getMarketAnalytics: Filtered skills query rejected:", skillsRes.reason);
@@ -286,7 +376,6 @@ export async function getMarketAnalytics(): Promise<MarketAnalytics | null> {
     let skillsRows =
       skillsRes.status === "fulfilled" ? skillsRes.value.rows : [];
 
-    // Resilient fallback: If the filtered query failed, attempt an unfiltered SELECT *
     if (skillsRes.status === "rejected") {
       try {
         console.warn("[Turso] getMarketAnalytics: Attempting fallback unfiltered SELECT * FROM skills_extracted...");
@@ -298,36 +387,29 @@ export async function getMarketAnalytics(): Promise<MarketAnalytics | null> {
       }
     }
 
-    if (skillsRows.length === 0) {
+    const filteredSkillsRows = skillsRows.filter((row) => {
+      if (isExcludedExperienceLevel(row.experience_level != null ? String(row.experience_level) : null)) {
+        return false;
+      }
+      return isSeniorTitle(row.job_title != null ? String(row.job_title) : null) === null;
+    });
+
+    if (filteredSkillsRows.length === 0) {
       console.warn(
-        `[Turso] getMarketAnalytics: No skills found (jobsCount=${totalJobsCount}, blueprintsCount=${totalBlueprintsCount}). Returning null to trigger empty state.`
+        `[Turso] getMarketAnalytics: No Entry/Junior skills found (analyzedCount=${analyzedJobsCount}, blueprintsCount=${totalBlueprintsCount}). Returning null to trigger empty state.`
       );
       return null;
     }
 
-    const langCounter = new Map<string, number>();
-    const cloudCounter = new Map<string, number>();
-    const dbCounter = new Map<string, number>();
-    const fwCounter = new Map<string, number>();
+    const categoryCounters: Record<string, Map<string, { name: string; count: number }>> = {
+      language: new Map(),
+      cloud: new Map(),
+      database: new Map(),
+      framework: new Map(),
+    };
     let totalSkillMentions = 0;
 
-    const KNOWN_LANGUAGES = new Set([
-      "python", "typescript", "javascript", "go", "golang", "java", "c++", "c#", "rust", "php", "sql", "kotlin", "swift"
-    ]);
-
-    const KNOWN_CLOUDS = new Set([
-      "aws", "gcp", "azure", "docker", "kubernetes", "terraform", "cloudflare", "linux"
-    ]);
-
-    const KNOWN_DBS = new Set([
-      "postgresql", "redis", "mongodb", "mysql", "kafka", "elasticsearch", "sqlite", "dynamodb", "rabbitmq"
-    ]);
-
-    const KNOWN_FWS = new Set([
-      "fastapi", "react", "next.js", "django", "spring boot", "express", "vue", "tailwind css", "pytorch", "nodejs", "node.js"
-    ]);
-
-    for (const row of skillsRows) {
+    for (const row of filteredSkillsRows) {
       const allTokens: string[] = [];
       const fields = [
         row.skill_name,
@@ -342,70 +424,58 @@ export async function getMarketAnalytics(): Promise<MarketAnalytics | null> {
 
       for (const f of fields) {
         if (!f) continue;
-        const parsed = parseTechStack(String(f));
-        allTokens.push(...parsed);
+        allTokens.push(...parseTechStack(String(f)));
       }
 
-      const dedupeRow = new Set(allTokens.map((t) => t.trim()));
-      totalSkillMentions += dedupeRow.size;
+      const seenLower = new Set<string>();
+      for (const rawToken of allTokens) {
+        const { canonical, lower } = canonicalizeSkill(rawToken);
+        if (!lower || seenLower.has(lower)) continue;
+        seenLower.add(lower);
+        totalSkillMentions += 1;
 
-      for (const rawToken of dedupeRow) {
-        const lower = rawToken.toLowerCase();
-        // Canonicalize naming
-        let canonical = rawToken;
-        if (lower === "golang") canonical = "Go";
-        else if (lower === "nodejs" || lower === "node.js") canonical = "Node.js";
-        else if (lower === "postgres" || lower === "postgresql") canonical = "PostgreSQL";
-        else if (lower === "k8s") canonical = "Kubernetes";
-
-        if (KNOWN_LANGUAGES.has(lower)) {
-          langCounter.set(canonical, (langCounter.get(canonical) || 0) + 1);
-        }
-        if (KNOWN_CLOUDS.has(lower)) {
-          cloudCounter.set(canonical, (cloudCounter.get(canonical) || 0) + 1);
-        }
-        if (KNOWN_DBS.has(lower)) {
-          dbCounter.set(canonical, (dbCounter.get(canonical) || 0) + 1);
-        }
-        if (KNOWN_FWS.has(lower)) {
-          fwCounter.set(canonical, (fwCounter.get(canonical) || 0) + 1);
+        const category = classifySkillCategory(canonical);
+        const targetMap = categoryCounters[category];
+        if (targetMap) {
+          const prev = targetMap.get(lower);
+          if (prev) {
+            prev.count += 1;
+          } else {
+            targetMap.set(lower, { name: canonical, count: 1 });
+          }
         }
       }
     }
 
-    const toSortedItems = (counter: Map<string, number>): MarketMetricItem[] => {
-      const items = Array.from(counter.entries()).map(([name, count]) => ({
-        name,
-        count,
-        percentage:
-          skillsRows.length > 0 ? Math.round((count / skillsRows.length) * 100) : 0,
-      }));
-      return items.sort((a, b) => b.count - a.count).slice(0, 8);
+    const denominator = analyzedJobsCount || filteredSkillsRows.length;
+    const toSortedItems = (counter: Map<string, { name: string; count: number }>): MarketMetricItem[] => {
+      return Array.from(counter.values())
+        .map(({ name, count }) => ({
+          name,
+          count,
+          percentage: computeSkillPercentage(count, denominator),
+        }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 8);
     };
 
     console.log(
-      `[Turso] getMarketAnalytics: Aggregated metrics across ${skillsRows.length} skill records (${totalSkillMentions} total mentions across ${totalJobsCount} jobs).`
+      `[Turso] getMarketAnalytics: Aggregated metrics across ${filteredSkillsRows.length} Entry/Junior skill records (${totalSkillMentions} total mentions).`
     );
 
-    let topCompensatedSkills: CompensatedSkillItem[] = [];
-    if (compRes.status === "fulfilled" && compRes.value.rows.length > 0) {
-      topCompensatedSkills = compRes.value.rows
-        .map((row) => ({
-          skill: String(row.skill_name ?? ""),
-          avg_salary: Number(row.avg_salary ?? 0),
-          sample_count: Number(row.sample_count ?? 0),
-        }))
-        .filter((item) => item.skill && item.avg_salary > 0);
-    }
+    const topCompensatedSkills =
+      compRes.status === "fulfilled"
+        ? aggregateCompensationRows(compRes.value.rows).list.slice(0, 10)
+        : [];
 
     return {
-      totalJobs: totalJobsCount || skillsRows.length,
+      totalJobs: denominator,
       totalSkills: totalSkillMentions,
       totalBlueprints: totalBlueprintsCount,
-      languages: toSortedItems(langCounter),
-      clouds: toSortedItems(cloudCounter),
-      databases: toSortedItems(dbCounter),
-      frameworks: toSortedItems(fwCounter),
+      languages: toSortedItems(categoryCounters.language),
+      clouds: toSortedItems(categoryCounters.cloud),
+      databases: toSortedItems(categoryCounters.database),
+      frameworks: toSortedItems(categoryCounters.framework),
       top_compensated_skills: topCompensatedSkills,
     };
   } catch (err) {
@@ -422,36 +492,6 @@ import type {
   RecommendedSkill,
   MatchedBlueprint,
 } from "./skill-gap-types";
-
-export function canonicalizeSkill(raw: string): { canonical: string; lower: string } {
-  const trimmed = raw.trim();
-  const lower = trimmed.toLowerCase();
-
-  if (lower === "golang" || lower === "go") return { canonical: "Go", lower: "go" };
-  if (lower === "nodejs" || lower === "node.js" || lower === "node") return { canonical: "Node.js", lower: "node.js" };
-  if (lower === "postgres" || lower === "postgresql" || lower.startsWith("postgres ") || lower.startsWith("postgresql ") || /^postgresql?\s*\d+/i.test(lower)) return { canonical: "PostgreSQL", lower: "postgresql" };
-  if (lower === "k8s" || lower === "kubernetes") return { canonical: "Kubernetes", lower: "kubernetes" };
-  if (lower === "ts" || lower === "typescript") return { canonical: "TypeScript", lower: "typescript" };
-  if (lower === "js" || lower === "javascript") return { canonical: "JavaScript", lower: "javascript" };
-  if (lower === "py" || lower === "python" || lower === "python3" || lower.startsWith("python ") || /^python\s*\d+/i.test(lower)) return { canonical: "Python", lower: "python" };
-  if (lower === "react" || lower === "react.js" || lower === "reactjs") return { canonical: "React", lower: "react" };
-  if (lower === "nextjs" || lower === "next.js") return { canonical: "Next.js", lower: "next.js" };
-  if (lower === "vue" || lower === "vue.js" || lower === "vuejs") return { canonical: "Vue.js", lower: "vue.js" };
-  if (lower === "fastapi" || lower === "fast api") return { canonical: "FastAPI", lower: "fastapi" };
-  if (lower === "aws" || lower === "amazon web services") return { canonical: "AWS", lower: "aws" };
-  if (lower === "gcp" || lower === "google cloud" || lower === "google cloud platform") return { canonical: "GCP", lower: "gcp" };
-  if (lower === "docker") return { canonical: "Docker", lower: "docker" };
-  if (lower === "sql") return { canonical: "SQL", lower: "sql" };
-  if (lower === "mongodb" || lower === "mongo") return { canonical: "MongoDB", lower: "mongodb" };
-  if (lower === "tailwind" || lower === "tailwindcss" || lower === "tailwind css") return { canonical: "Tailwind CSS", lower: "tailwind css" };
-
-  const stripped = trimmed.replace(/\s+v?\d+(?:\.\d+)*$/i, "").trim();
-  let canonical = stripped || trimmed;
-  if (/^[a-z0-9\s\.\-#+]+$/i.test(canonical) && canonical.length > 1) {
-    canonical = canonical.charAt(0).toUpperCase() + canonical.slice(1);
-  }
-  return { canonical, lower: canonical.toLowerCase() };
-}
 
 export interface SkillGapBaseData {
   jobSkillsMap: Map<string, Set<string>>;
@@ -497,22 +537,27 @@ export async function getSkillGapBaseData(): Promise<SkillGapBaseData> {
 
       const [skillsRes, blueprintsRes, compRes] = await Promise.allSettled([
         turso.execute(
-          "SELECT job_id, skill_name, skill, must_have_skills, nice_to_have_skills, frameworks, databases, cloud_infra, tools FROM skills_extracted WHERE (experience_level IS NULL OR experience_level != 'Non-Tech')"
+          `SELECT s.job_id, s.skill_name, s.skill, s.must_have_skills, s.nice_to_have_skills,
+                  s.frameworks, s.databases, s.cloud_infra, s.tools, s.experience_level, j.title AS job_title
+           FROM skills_extracted s
+           LEFT JOIN jobs j ON s.job_id = j.id
+           WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))`
         ),
         getAllProjects(),
         turso.execute(`
-          SELECT 
+          SELECT
+            s.job_id,
             s.skill_name,
-            COUNT(DISTINCT j.id) as sample_count,
-            ROUND(AVG((j.min_salary + j.max_salary) / 2)) as avg_salary
+            s.experience_level,
+            j.title AS job_title,
+            ((j.min_salary + j.max_salary) / 2.0) AS mid_salary
           FROM skills_extracted s
           JOIN jobs j ON s.job_id = j.id
-          WHERE j.min_salary IS NOT NULL 
-            AND j.max_salary IS NOT NULL 
+          WHERE j.min_salary IS NOT NULL
+            AND j.max_salary IS NOT NULL
             AND j.currency = 'THB'
             AND s.skill_name IS NOT NULL
-          GROUP BY s.skill_name
-          HAVING sample_count >= 5
+            AND (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))
         `),
       ]);
 
@@ -527,24 +572,22 @@ export async function getSkillGapBaseData(): Promise<SkillGapBaseData> {
       }
 
       const allProjects = blueprintsRes.status === "fulfilled" ? blueprintsRes.value : [];
-      const salaryMap = new Map<string, { avgSalary: number; sampleCount: number }>();
-      if (compRes.status === "fulfilled") {
-        for (const row of compRes.value.rows) {
-          if (row.skill_name && row.avg_salary) {
-            const { lower } = canonicalizeSkill(String(row.skill_name));
-            salaryMap.set(lower, {
-              avgSalary: Number(row.avg_salary),
-              sampleCount: Number(row.sample_count ?? 0),
-            });
-          }
-        }
-      }
+      const salaryMap =
+        compRes.status === "fulfilled"
+          ? aggregateCompensationRows(compRes.value.rows).map
+          : new Map<string, { avgSalary: number; sampleCount: number }>();
 
       const jobSkillsMap = new Map<string, Set<string>>();
       const canonicalMap = new Map<string, string>();
       const overallFrequency = new Map<string, number>();
 
       for (const row of skillsRows) {
+        if (isExcludedExperienceLevel(row.experience_level != null ? String(row.experience_level) : null)) {
+          continue;
+        }
+        if (isSeniorTitle(row.job_title != null ? String(row.job_title) : null) !== null) {
+          continue;
+        }
         const jobId = String(row.job_id ?? row.id ?? "");
         if (!jobId) continue;
 
