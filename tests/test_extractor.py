@@ -49,6 +49,14 @@ def _answer(idx, title="Backend Python Developer", company="Acme", **skills):
     return BatchExtractedJob(id=idx, job_title=title, company=company, experience_level="Junior", **skills)
 
 
+class _MockApiError(Exception):
+    def __init__(self, message, code=None, status=None, response=None):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.response = response
+
+
 class TestTextSanitizer(unittest.TestCase):
     def test_clean_html_strips_tags_and_decodes_entities(self):
         raw = "<p>Join <strong>Acme Corp</strong> as a <em>Backend Developer</em>!<br/>Tech: Python &amp; Go &lt;Remote&gt;</p>"
@@ -328,7 +336,7 @@ class TestGeminiExtractor(unittest.TestCase):
 
     def test_extract_batch_retry_on_rate_limit(self):
         self.mock_client.models.generate_content.side_effect = [
-            Exception("429 RESOURCE_EXHAUSTED: Rate limit exceeded"),
+            _MockApiError("Rate limit exceeded", code=429, status="RESOURCE_EXHAUSTED"),
             self._respond([_answer(0, must_have_skills=["PyTorch"])]),
         ]
 
@@ -339,7 +347,7 @@ class TestGeminiExtractor(unittest.TestCase):
         self.assertEqual(self.mock_client.models.generate_content.call_count, 2)
 
     def test_extract_batch_returns_empty_when_retries_exhausted(self):
-        self.mock_client.models.generate_content.side_effect = Exception("503 Service Unavailable")
+        self.mock_client.models.generate_content.side_effect = _MockApiError("Service Unavailable", code=503, status="UNAVAILABLE")
 
         with patch("time.sleep"):
             results = self.extractor.extract_batch([_job(0)])
@@ -428,7 +436,7 @@ class TestGeminiExtractor(unittest.TestCase):
         self.assertEqual(mock_sleep.call_count, 0)
 
     def test_generate_respects_overall_wall_clock_deadline(self):
-        self.mock_client.models.generate_content.side_effect = Exception("503 Service Unavailable")
+        self.mock_client.models.generate_content.side_effect = _MockApiError("Service Unavailable", code=503, status="UNAVAILABLE")
 
         # Simulate monotonic clock: start at 0, record call at 1.0, then elapsed check jumps to 80.0s (past deadline)
         times = iter([0.0, 1.0, 80.0])
@@ -442,8 +450,8 @@ class TestGeminiExtractor(unittest.TestCase):
 
     def test_extract_batch_503_fallback_to_gemini_2_5_flash(self):
         self.mock_client.models.generate_content.side_effect = [
-            Exception("503 UNAVAILABLE: Model is currently experiencing high demand"),
-            Exception("503 UNAVAILABLE: Model is currently experiencing high demand"),
+            _MockApiError("Model is currently experiencing high demand", code=503, status="UNAVAILABLE"),
+            _MockApiError("Model is currently experiencing high demand", code=503, status="UNAVAILABLE"),
             self._respond([_answer(0, must_have_skills=["Terraform"])]),
         ]
 
@@ -457,7 +465,7 @@ class TestGeminiExtractor(unittest.TestCase):
 
     def test_extract_batch_504_fallback_to_gemini_2_5_flash(self):
         self.mock_client.models.generate_content.side_effect = [
-            Exception("504 Gateway Timeout"),
+            _MockApiError("Gateway Timeout", code=504, status="DEADLINE_EXCEEDED"),
             self._respond([_answer(0, must_have_skills=["Go", "Docker"])]),
         ]
 
@@ -484,42 +492,98 @@ class TestGeminiExtractor(unittest.TestCase):
         self.assertEqual(mock_sleep.call_count, 1)
 
     def test_is_transient_error_classification(self):
-        # 504 / Gateway Timeout / DEADLINE_EXCEEDED -> transient & triggers fallback
+        # 504 / DEADLINE_EXCEEDED / TimeoutError -> transient & triggers fallback
         for err in [
-            "504 Gateway Timeout",
-            "HTTP 504: gateway timeout",
-            "DEADLINE_EXCEEDED: Deadline exceeded",
-            "deadline exceeded while processing",
+            _MockApiError("Gateway Timeout", code=504),
+            _MockApiError("Deadline", status="DEADLINE_EXCEEDED"),
+            TimeoutError("Connection timed out"),
+            Exception("DEADLINE_EXCEEDED: Deadline exceeded"),
         ]:
             info = is_transient_error(err)
-            self.assertTrue(bool(info), f"Expected {err} to evaluate as transient (True)")
-            self.assertTrue(info.is_transient, f"Expected {err} to be transient")
-            self.assertTrue(info.is_504_or_deadline, f"Expected {err} to be 504 or deadline exceeded")
+            self.assertTrue(bool(info), f"Expected {err!r} to evaluate as transient (True)")
+            self.assertTrue(info.is_transient, f"Expected {err!r} to be transient")
+            self.assertTrue(info.is_504_or_deadline, f"Expected {err!r} to be 504 or deadline exceeded")
             self.assertTrue(is_deadline_or_timeout_error(err))
             self.assertTrue(_is_transient_error(err))
             self.assertTrue(self.extractor._is_transient_error(err))
 
-        # 502 / 500 / other timeouts -> transient
-        for err in ["502 Bad Gateway", "500 Internal Server Error", "Connection timed out"]:
+        # 502 / 500 / INTERNAL -> transient
+        for err in [
+            _MockApiError("Bad Gateway", code=502),
+            _MockApiError("Internal Server Error", code=500),
+            _MockApiError("Internal", status="INTERNAL"),
+        ]:
             info = is_transient_error(err)
-            self.assertTrue(bool(info), f"Expected {err} to be transient")
+            self.assertTrue(bool(info), f"Expected {err!r} to be transient")
             self.assertTrue(info.is_transient)
 
         # 503 -> transient with is_503=True
-        info_503 = is_transient_error("503 Service Unavailable")
+        info_503 = is_transient_error(_MockApiError("Service Unavailable", code=503, status="UNAVAILABLE"))
         self.assertTrue(info_503.is_transient)
         self.assertTrue(info_503.is_503)
 
         # 429 -> transient with is_rate_limit=True
-        info_429 = is_transient_error("429 RESOURCE_EXHAUSTED: Rate limit exceeded")
+        info_429 = is_transient_error(_MockApiError("Rate limit exceeded", code=429, status="RESOURCE_EXHAUSTED"))
         self.assertTrue(info_429.is_transient)
         self.assertTrue(info_429.is_rate_limit)
 
-        # Non-transient errors (400, 404, etc.)
-        for err in ["400 Bad Request", "404 Not Found", "401 Unauthorized"]:
+        # Non-transient errors (400, 404, 401)
+        for err in [
+            _MockApiError("Bad Request", code=400),
+            _MockApiError("Not Found", code=404),
+            _MockApiError("Unauthorized", code=401),
+        ]:
             info = is_transient_error(err)
-            self.assertFalse(bool(info), f"Expected {err} to evaluate as False")
+            self.assertFalse(bool(info), f"Expected {err!r} to evaluate as False")
             self.assertFalse(info.is_transient)
+
+    def test_is_transient_error_rejects_digit_strings_and_non_api_exceptions(self):
+        samples = [
+            ValueError("Salary 500 THB/hr"),
+            ValueError("Room 502"),
+            ValueError("Team of 503 engineers"),
+            ValueError("Office 504"),
+            ValueError("Building 429 Silom"),
+            RuntimeError("Input exceeded 1500 chars; error 500"),
+        ]
+        for err in samples:
+            with self.subTest(err=str(err)):
+                info = is_transient_error(err)
+                self.assertFalse(info.is_transient)
+
+    def test_is_deadline_or_timeout_error_ignores_digits_and_non_504_codes(self):
+        from pydantic import TypeAdapter, ValidationError
+
+        self.assertFalse(is_deadline_or_timeout_error(ValueError("Office 504")))
+        self.assertFalse(is_deadline_or_timeout_error(_MockApiError("Item 504 not found", code=404)))
+
+        with self.assertRaises(ValidationError) as ctx:
+            TypeAdapter(int).validate_python("DEADLINE_EXCEEDED")
+        self.assertFalse(is_deadline_or_timeout_error(ctx.exception))
+
+    def test_is_transient_error_accepts_timeout_exceptions_and_response_status_code(self):
+        from types import SimpleNamespace
+
+        t_info = is_transient_error(TimeoutError("read timed out"))
+        self.assertTrue(t_info.is_transient)
+        self.assertTrue(t_info.is_504_or_deadline)
+
+        err_502 = _MockApiError("Bad gateway", response=SimpleNamespace(status_code=502))
+        self.assertTrue(is_transient_error(err_502).is_transient)
+
+        err_400 = _MockApiError("Bad request", response=SimpleNamespace(status_code=400))
+        self.assertFalse(is_transient_error(err_400).is_transient)
+
+    def test_generate_does_not_retry_error_containing_500_or_1500_in_text(self):
+        self.mock_client.models.generate_content.side_effect = ValueError(
+            "Failed parsing job with salary 500 and limit 1500"
+        )
+        with patch("time.sleep") as mock_sleep:
+            results = self.extractor.extract_batch([_job(0)])
+
+        self.assertEqual(results, {})
+        self.assertEqual(self.mock_client.models.generate_content.call_count, 1)
+        self.assertEqual(mock_sleep.call_count, 0)
 
     def test_extract_batch_fails_fast_on_daily_quota(self):
         self.mock_client.models.generate_content.side_effect = Exception(
@@ -533,7 +597,7 @@ class TestGeminiExtractor(unittest.TestCase):
         self.assertEqual(self.mock_client.models.generate_content.call_count, 1)
 
     def test_circuit_opens_after_consecutive_failed_calls(self):
-        self.mock_client.models.generate_content.side_effect = Exception("503 Service Unavailable")
+        self.mock_client.models.generate_content.side_effect = _MockApiError("Service Unavailable", code=503, status="UNAVAILABLE")
 
         with patch("time.sleep"):
             for _ in range(CIRCUIT_BREAK_AFTER):

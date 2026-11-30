@@ -1,9 +1,12 @@
 import type { MetadataRoute } from "next";
 import { getAllProjects } from "@/lib/turso";
+import { getSiteUrl } from "@/lib/site-url";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl =
-    process.env.NEXT_PUBLIC_APP_URL || "https://jhunt.vercel.app";
+  const baseUrl = getSiteUrl();
+  if (!baseUrl) {
+    return [];
+  }
 
   const staticRoutes: MetadataRoute.Sitemap = [
     {

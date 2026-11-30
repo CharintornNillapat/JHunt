@@ -1,7 +1,7 @@
 # Task Ledger: JHunt Market Intelligence & Portfolio Ideation Platform
 
 > **Tracking Document**: Maintained across all execution phases.
-> **Last Updated**: 2026-10-15
+> **Last Updated**: 2026-11-30
 
 ---
 
@@ -146,6 +146,8 @@ Elevate `JHunt` from a keyword scraper and Telegram alerter into a production-gr
 - [x] **Task 7.3: Workflow Rule Hygiene** (Verdicts unified to APPROVED / CHANGES REQUESTED; herdr spec location and SPEC DONE stop point; bookkeeping and legacy review file rules; Builder execution strategy; AGENTS.md map and ledger date corrected; em dashes removed).
 - [x] **Task 7.3.1: Review Format Merge & Ignored-Target Check** (Duplicate ledger line removed from 02_build CONTEXT; 03_review CONTEXT gains Step 0 `git check-ignore -v` check; review.md Output replaced by a pointer so the 03_review schema is the only report format, with typical misses, production SQL check, non-blocking list, rule candidates and paste-ready fix block moved in).
 - [x] **Task 7.3.2: Scope Check Catches New Files** (Scope checks in 03_review CONTEXT, 02_build CONTEXT and task.md Step 5 also run `git status --porcelain --untracked-files=all`; unlisted new untracked files are blocking, except bookkeeping files and the task's own spec and review files; Gate 5 human-run Turso write line reworded).
+- [x] **Task 7.4: Pre-Deploy Web Hygiene** (Added `web/src/lib/site-url.ts` with `getSiteUrl()` and removed `jhunt.vercel.app` fallback from `layout.tsx`, `robots.ts`, and `sitemap.ts`; removed database URL interpolation from `web/src/lib/turso.ts` startup log; documented `NEXT_PUBLIC_APP_URL` and `REVALIDATE_TOKEN` in `web/.env.example`; aligned `README.md` test counts, HTTP 500 transient list, and ISR rendering description; updated `HANDOFF.md`; added 8 hermetic tests in `tests/test_web_hygiene.py`).
+- [x] **Task 7.5: Next.js Security Upgrade, Revalidate Route Hardening, Gemini Error Classification & Root Package Cleanup** (Upgraded `next` and `eslint-config-next` to `16.4.6` in `web/package.json` and `web/package-lock.json`; added `web/src/lib/revalidate-auth.ts` with trimmed `REVALIDATE_TOKEN` and SHA-256 `timingSafeEqual` verification and stripped raw error text from `web/src/app/api/revalidate/route.ts` 500 responses; refactored `src/extractor/gemini_client.py` to structural HTTP status / enum / timeout-exception classification without digit-searching `str(err)`; removed root `package.json` and `package-lock.json`; updated/added 13 hermetic tests across `tests/test_extractor.py`, `tests/test_generator.py`, and `tests/test_web_hygiene.py`).
 
 ---
 

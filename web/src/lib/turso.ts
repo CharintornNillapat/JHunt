@@ -48,9 +48,7 @@ if (!turso) {
     "[Turso] TURSO_DATABASE_URL environment variable is not defined or empty. LibSQL client is disabled."
   );
 } else {
-  console.log(
-    `[Turso] LibSQL client configured for endpoint: ${url?.replace(/\/\/.*@/, "//***@")}`
-  );
+  console.log("[Turso] LibSQL client configured.");
 }
 
 export async function getAllProjects(): Promise<GeneratedProject[]> {

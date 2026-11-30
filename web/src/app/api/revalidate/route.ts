@@ -2,9 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { revalidatePath } from "next/cache";
 import { clearSkillGapCache } from "@/lib/turso";
 import { clearSkillGapResponseCache } from "@/app/api/skill-gap/route";
+import {
+  getRevalidateSecret,
+  isValidRevalidateToken,
+} from "@/lib/revalidate-auth";
 
 export async function POST(request: NextRequest) {
-  const secret = process.env.REVALIDATE_TOKEN;
+  const secret = getRevalidateSecret();
   if (!secret) {
     return NextResponse.json(
       { message: "Server misconfiguration" },
@@ -13,7 +17,7 @@ export async function POST(request: NextRequest) {
   }
 
   const token = request.headers.get("x-revalidate-token");
-  if (!token || token !== secret) {
+  if (!isValidRevalidateToken(token, secret)) {
     return NextResponse.json(
       { message: "Unauthorized" },
       { status: 401 }
@@ -32,9 +36,10 @@ export async function POST(request: NextRequest) {
       now: Date.now(),
     });
   } catch (err: unknown) {
-    const errorMsg = err instanceof Error ? err.message : String(err);
+    const errName = err instanceof Error ? err.name : "UnknownError";
+    console.error(`[Revalidate] Failed to revalidate paths (${errName}).`);
     return NextResponse.json(
-      { message: "Failed to revalidate paths", error: errorMsg },
+      { message: "Failed to revalidate paths" },
       { status: 500 }
     );
   }

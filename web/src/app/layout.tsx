@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
+import { getSiteUrl } from "@/lib/site-url";
 
 const geistSans = Geist({
   variable: "--font-geist-sans",
@@ -21,9 +22,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  metadataBase: new URL(
-    process.env.NEXT_PUBLIC_APP_URL || "https://jhunt.vercel.app"
-  ),
+  metadataBase: new URL(getSiteUrl() ?? "http://localhost:3000"),
   title: {
     default: "JHunt: Thailand Tech Market Intelligence & AI Blueprint Hub",
     template: "%s | JHunt",

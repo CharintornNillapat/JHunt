@@ -17,6 +17,11 @@ from google import genai
 from google.genai import types
 from pydantic import TypeAdapter, ValidationError
 
+try:
+    import httpx
+except ImportError:
+    httpx = None
+
 logger = logging.getLogger(__name__)
 
 _UNSET = object()
@@ -84,87 +89,81 @@ class TransientErrorInfo(tuple):
         return bool(self.is_transient)
 
 
-def is_deadline_or_timeout_error(err: Any) -> bool:
-    """
-    Checks if an error indicates a 504 Gateway Timeout or DEADLINE_EXCEEDED.
-    """
-    code = getattr(err, "code", None) or getattr(err, "status_code", None)
-    status = getattr(err, "status", None) or getattr(err, "status_code_name", None)
-    if status is not None and str(status).upper() == "DEADLINE_EXCEEDED":
-        return True
-    if code is not None:
-        try:
-            if int(code) == 504:
-                return True
-        except (ValueError, TypeError):
-            pass
+def _extract_http_status(err: Any) -> Tuple[Optional[int], Optional[str]]:
+    """Extracts structured HTTP status code and status enum name without scanning error strings."""
+    code = getattr(err, "code", None)
+    if code is None:
+        code = getattr(err, "status_code", None)
+    if code is None:
+        code = getattr(getattr(err, "response", None), "status_code", None)
 
-    err_str = str(err)
-    err_lower = err_str.lower()
-    return (
-        bool(re.search(r"\b504\b", err_str))
-        or "gateway timeout" in err_lower
-        or "gateway_timeout" in err_lower
-        or "deadline_exceeded" in err_lower
-        or "deadline exceeded" in err_lower
-    )
-
-
-def is_transient_error(err: Any) -> TransientErrorInfo:
-    """
-    Determines whether an error is transient and checks error categories.
-    Treats HTTP 504, 502, 500, DEADLINE_EXCEEDED, 429, and 503 as transient.
-    Returns TransientErrorInfo(is_transient, is_503, is_rate_limit, is_504_or_deadline).
-    """
-    if isinstance(err, ValidationError) or "validationerror" in type(err).__name__.lower():
-        return TransientErrorInfo(False, False, False, False)
-
-    # 1. Structural inspection of status code / status enum on error objects
-    code = getattr(err, "code", None) or getattr(err, "status_code", None)
-    status = getattr(err, "status", None) or getattr(err, "status_code_name", None)
-    status_upper = str(status).upper() if status is not None else None
-
-    code_int = None
-    if code is not None:
+    code_int: Optional[int] = None
+    if code is not None and not isinstance(code, bool):
         try:
             code_int = int(code)
         except (ValueError, TypeError):
             code_int = None
 
+    raw_status = getattr(err, "status", None)
+    if raw_status is None:
+        raw_status = getattr(err, "status_code_name", None)
+    status_upper: Optional[str] = None
+    if raw_status is not None:
+        cleaned = str(raw_status).strip().upper()
+        if cleaned:
+            status_upper = cleaned
+
+    return code_int, status_upper
+
+
+def _is_timeout_exception(err: Any) -> bool:
+    """Returns True for standard TimeoutError and httpx.TimeoutException instances."""
+    if isinstance(err, TimeoutError):
+        return True
+    if httpx is not None and isinstance(err, httpx.TimeoutException):
+        return True
+    return False
+
+
+def is_deadline_or_timeout_error(err: Any) -> bool:
+    """
+    Checks if an error indicates a 504 Gateway Timeout, DEADLINE_EXCEEDED, or timeout exception.
+    """
+    if isinstance(err, ValidationError) or "validationerror" in type(err).__name__.lower():
+        return False
+
+    code_int, status_upper = _extract_http_status(err)
     if code_int is not None or status_upper is not None:
-        is_503 = (code_int == 503) or (status_upper in ("UNAVAILABLE",))
-        is_rate_limit = (code_int == 429) or (status_upper in ("RESOURCE_EXHAUSTED",))
-        is_504_or_deadline = (code_int == 504) or (status_upper in ("DEADLINE_EXCEEDED",))
-        is_server_error = (code_int in (500, 502)) or (status_upper in ("INTERNAL",))
+        return (code_int == 504) or (status_upper == "DEADLINE_EXCEEDED")
+
+    if _is_timeout_exception(err):
+        return True
+
+    return "DEADLINE_EXCEEDED" in str(err).upper()
+
+
+def is_transient_error(err: Any) -> TransientErrorInfo:
+    """
+    Determines whether an error is transient using structural HTTP codes, status enums,
+    timeout exception types, or explicit DEADLINE_EXCEEDED tokens.
+    Returns TransientErrorInfo(is_transient, is_503, is_rate_limit, is_504_or_deadline).
+    """
+    if isinstance(err, ValidationError) or "validationerror" in type(err).__name__.lower():
+        return TransientErrorInfo(False, False, False, False)
+
+    code_int, status_upper = _extract_http_status(err)
+    if code_int is not None or status_upper is not None:
+        is_503 = (code_int == 503) or (status_upper == "UNAVAILABLE")
+        is_rate_limit = (code_int == 429) or (status_upper == "RESOURCE_EXHAUSTED")
+        is_504_or_deadline = (code_int == 504) or (status_upper == "DEADLINE_EXCEEDED")
+        is_server_error = (code_int in (500, 502)) or (status_upper == "INTERNAL")
         is_transient = is_503 or is_rate_limit or is_504_or_deadline or is_server_error
         return TransientErrorInfo(is_transient, is_503, is_rate_limit, is_504_or_deadline)
 
-    # 2. String/regex matching with word boundaries
-    err_str = str(err)
-    err_lower = err_str.lower()
+    if is_deadline_or_timeout_error(err):
+        return TransientErrorInfo(True, False, False, True)
 
-    is_503 = bool(re.search(r"\b503\b", err_str)) or "service unavailable" in err_lower or "unavailable" in err_lower
-    is_rate_limit = (
-        bool(re.search(r"\b429\b", err_str))
-        or "resource_exhausted" in err_lower
-        or "rate limit" in err_lower
-        or "quota" in err_lower
-    )
-    is_504_or_deadline = is_deadline_or_timeout_error(err)
-    is_server_error = (
-        bool(re.search(r"\b(500|502)\b", err_str))
-        or "bad gateway" in err_lower
-        or "bad_gateway" in err_lower
-        or "internal server error" in err_lower
-        or "internal error" in err_lower
-    )
-    is_timeout = (
-        is_504_or_deadline
-        or "timed out" in err_lower
-        or bool(re.search(r"\btimeout\b", err_lower))
-    )
-    is_transient = is_503 or is_rate_limit or is_504_or_deadline or is_server_error or is_timeout
-    return TransientErrorInfo(is_transient, is_503, is_rate_limit, is_504_or_deadline)
+    return TransientErrorInfo(False, False, False, False)
 
 
 _is_transient_error = is_transient_error

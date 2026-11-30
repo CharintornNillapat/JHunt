@@ -7,18 +7,18 @@ Technical specification and operational guide for **JHunt**: a serverless market
 [![Database](https://img.shields.io/badge/Turso-LibSQL%20over%20HTTPS-teal?logo=sqlite&logoColor=white)](https://turso.tech/)
 [![Inference](https://img.shields.io/badge/Gemini-3.8%20%2F%202.5%20Flash-orange?logo=google&logoColor=white)](https://ai.google.dev/)
 [![Frontend](https://img.shields.io/badge/Next.js-16%20(Turbopack)-black?logo=next.js&logoColor=white)](https://nextjs.org/)
-[![Tests](https://img.shields.io/badge/Tests-128%20Passed-emerald?logo=pytest&logoColor=white)](tests/)
+[![Tests](https://img.shields.io/badge/Tests-216%20Passed-emerald?logo=pytest&logoColor=white)](tests/)
 
 ---
 
 ## 1. System Overview
 
-JHunt ingests software engineering postings across Thai hiring portals, normalizes unstructured salary disclosure into monthly baseline figures, extracts technology requirements via structured LLM batch inference, and computes market affinity matrices. Data is persisted to Turso (LibSQL over HTTPS) as the single source of truth and rendered via a Next.js server-rendered dashboard with real-time skill-gap telemetry.
+JHunt ingests software engineering postings across Thai hiring portals, normalizes unstructured salary disclosure into monthly baseline figures, extracts technology requirements via structured LLM batch inference, and computes market affinity matrices. Data is persisted to Turso (LibSQL over HTTPS) as the single source of truth and rendered via a Next.js dashboard using ISR for `/` and `/analytics` (3600 s) and blueprint pages (60 s), with dynamic `/api/skill-gap` telemetry.
 
 ### Core Capabilities
 - **Multi-Source Scraping**: Concurrent ingestion from JobsDB (SEEK REST API), Blognone Jobs (SSR HTML / JSON-LD), and JobThai (GraphQL endpoints).
 - **Deterministic Compensation Parsing**: Rule-based extraction supporting structured payloads, Unicode normalization, pay frequency multipliers (hourly, daily, annual to monthly), and false-positive rejection (postal codes, phone numbers, year spans).
-- **Fault-Tolerant LLM Extraction**: Batched Gemini inference (15 postings per chunk) with exponential jittered backoff and automatic model fallback (`gemini-3.8-flash` to `gemini-2.5-flash`) on HTTP 429, 502, 503, 504, and `DEADLINE_EXCEEDED`.
+- **Fault-Tolerant LLM Extraction**: Batched Gemini inference (15 postings per chunk) with exponential jittered backoff and automatic model fallback (`gemini-3.8-flash` to `gemini-2.5-flash`) on HTTP 429, 500, 502, 503, 504, and `DEADLINE_EXCEEDED`.
 - **Self-Healing Schema Synchronization**: Zero-downtime column reconciliation via `PRAGMA table_info` and isolated index execution to prevent local SQLite degradation.
 - **Skill Gap & ROI Telemetry**: Live evaluation of engineer competency vectors against active market demand, outputting market coverage rates and companion skill unlock percentages.
 
@@ -46,7 +46,7 @@ flowchart TD
         F --> G["BatchExtractor (15 jobs per chunk)"]
         G --> H{"Gemini API Request (gemini-3.8-flash)"}
         H -->|HTTP 200 OK| I["Pydantic v2 Schema Validation"]
-        H -->|HTTP 429, 502, 503, 504, Timeout| J["Dynamic Fallback (gemini-2.5-flash with Jitter)"]
+        H -->|HTTP 429, 500, 502, 503, 504, Timeout| J["Dynamic Fallback (gemini-2.5-flash with Jitter)"]
         J --> I
     end
 
@@ -56,7 +56,7 @@ flowchart TD
     end
 
     subgraph WEB["5. Web Telemetry & Career Engine"]
-        K --> M["Next.js 16 App Router (Dynamic SSR)"]
+        K --> M["Next.js 16 App Router (ISR + Dynamic API)"]
         M --> N["Market Intelligence & Compensation Index (/analytics)"]
         M --> O["Interactive Skill Gap Matcher (/api/skill-gap)"]
         M --> P["Architecture Blueprint Reader (/blueprints/[id])"]
@@ -89,7 +89,7 @@ Unstructured compensation data is parsed deterministically without LLM calls:
 ### Fault-Tolerant LLM Batching (`src/extractor/gemini_client.py`)
 To prevent quota exhaustion on free-tier limits (15 RPM), extraction runs through a resilient execution pipeline:
 - **Batching**: Aggregates up to 15 job descriptions per request into a single prompt, returning a structured JSON array.
-- **Transient Error Classification**: Classifies HTTP `429`, `502`, `503`, `504`, and Google API `DEADLINE_EXCEEDED` as transient faults.
+- **Transient Error Classification**: Classifies HTTP `429`, `500`, `502`, `503`, `504`, and Google API `DEADLINE_EXCEEDED` as transient faults.
 - **Model Fallback**: Attempts primary execution via `gemini-3.8-flash`. Upon transient failure, backs off with exponential delay and randomized jitter, falling back to `gemini-2.5-flash` on subsequent retries.
 
 ### Self-Healing Schema Migrations (`src/storage/turso_client.py`)
@@ -116,7 +116,7 @@ Telemetry gathered across local environments and CI runners:
 | Pipeline Stage | Measurement | Context / Guarantees |
 | :--- | :--- | :--- |
 | **Dependency Resolution** | 1.5s cold / 0.2s cache | Managed via `uv` across 53 Python dependencies |
-| **Hermetic Test Suite** | 6.96s total | **128 / 128 tests passed** with 0 external network calls |
+| **Hermetic Test Suite** | 14.51s total | **216 / 216 tests passed** with 0 external network calls |
 | **Next.js Production Build** | 1.2s compilation | Turbopack compilation; TypeScript validation in 2.7s |
 | **Dashboard Layout Shift** | CLS = 0.00 | Dedicated SVG meters and zero-shift skeleton loaders |
 | **Turso Batch Latency** | ~220ms per batch | LibSQL transactions executed over HTTPS pipeline |
@@ -213,7 +213,7 @@ uv venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
 uv pip install -r requirements.lock
 
-# Execute hermetic test suite (199 tests)
+# Execute hermetic test suite (216 tests)
 uv run python -m unittest discover tests
 
 # Run ingestion pipeline across all scrapers (limit 30 records)
@@ -224,6 +224,8 @@ uv run python main.py analyze --role "Backend Engineer"
 ```
 
 ### 2. Next.js Web Dashboard
+Copy `web/.env.example` to `web/.env.local` for local settings; set `NEXT_PUBLIC_APP_URL` to your deployment origin at build time (or rely on `VERCEL_PROJECT_PRODUCTION_URL` on Vercel) so metadata, `robots.txt`, and `sitemap.xml` resolve to your domain.
+
 ```bash
 # Navigate to web application directory
 cd web

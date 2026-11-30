@@ -291,7 +291,7 @@ class TestIdeationEngine(unittest.TestCase):
         mock_resp = MagicMock()
         mock_resp.parsed = make_spec(title="ID Document OCR Queue")
         self.mock_client.models.generate_content.side_effect = [
-            Exception("429 RESOURCE_EXHAUSTED"),
+            type("MockApiError", (Exception,), {"code": 429, "status": "RESOURCE_EXHAUSTED"})("429 RESOURCE_EXHAUSTED"),
             mock_resp,
         ]
 
