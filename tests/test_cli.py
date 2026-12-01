@@ -595,5 +595,63 @@ class TestTask76PipelineHygiene(unittest.TestCase):
         self.assertEqual(len(self.db.get_generated_projects(limit=20)), 1)
 
 
+@patch.dict(
+    "os.environ",
+    {
+        "TURSO_DATABASE_URL": "",
+        "TURSO_AUTH_TOKEN": "",
+        "GEMINI_API_KEY": "",
+        "TELEGRAM_BOT_TOKEN": "",
+        "TELEGRAM_CHAT_ID": "",
+        "LLM_PROVIDER": "",
+        "ANTHROPIC_API_KEY": "",
+        "SCRAPER_SOURCES": "",
+    },
+)
+class TestTask710CLISources(unittest.TestCase):
+    def test_cli_parses_sources_flag_for_run_and_alert(self):
+        parser = build_parser()
+        run_args = parser.parse_args(["run", "--all", "--sources", "jobthai"])
+        self.assertEqual(run_args.command, "run")
+        self.assertEqual(run_args.sources, "jobthai")
+
+        alert_args = parser.parse_args(["alert", "--sources", "blognone,jobthai"])
+        self.assertEqual(alert_args.command, "alert")
+        self.assertEqual(alert_args.sources, "blognone,jobthai")
+
+    @patch("main.run_full_pipeline")
+    def test_main_rejects_unknown_sources_with_nonzero_exit(self, mock_full):
+        code = main(["run", "--sources", "invalid_board"])
+        self.assertEqual(code, 1)
+        mock_full.assert_not_called()
+
+    @patch("main.get_active_scrapers")
+    def test_run_scrapers_forwards_explicit_sources_to_factory(self, mock_get_scrapers):
+        mock_blognone = MagicMock()
+        mock_blognone.__class__.__name__ = "BlognoneScraper"
+        mock_blognone.scrape.return_value = []
+        mock_get_scrapers.return_value = [mock_blognone]
+
+        from main import run_scrapers
+
+        run_scrapers({"keywords": ["python"]}, sources=["blognone"])
+        mock_get_scrapers.assert_called_once_with(sources=["blognone"])
+        mock_blognone.scrape.assert_called_once()
+
+    def test_get_config_treats_blank_scraper_sources_env_as_unset(self):
+        with patch.dict("os.environ", {"SCRAPER_SOURCES": ""}):
+            self.assertIsNone(get_config()["sources"])
+        with patch.dict("os.environ", {"SCRAPER_SOURCES": "   "}):
+            self.assertIsNone(get_config()["sources"])
+        with patch.dict("os.environ", {"SCRAPER_SOURCES": "blognone, jobthai"}):
+            self.assertEqual(get_config()["sources"], ["blognone", "jobthai"])
+
+    def test_workflow_scraper_cron_runs_jobthai_only_with_gemini_default(self):
+        workflow_path = Path(__file__).resolve().parent.parent / ".github" / "workflows" / "scraper_cron.yml"
+        content = workflow_path.read_text(encoding="utf-8")
+        self.assertIn("--sources jobthai", content)
+        self.assertNotIn("anthropic", content.lower())
+
+
 if __name__ == "__main__":
     unittest.main()

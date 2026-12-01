@@ -29,7 +29,7 @@ load_dotenv()
 from gemini_filter import filter_semantically
 from scrapers.jobsdb_api import JobsDBAPIScraper
 from src.models import RawJob
-from src.scrapers import get_active_scrapers
+from src.scrapers import get_active_scrapers, parse_sources
 from src.analyzer.cluster_analyzer import ClusterAnalyzer
 from src.analyzer.role_classifier import StandardRole
 from src.extractor.anthropic_client import get_anthropic_model, get_llm_provider
@@ -94,6 +94,7 @@ def get_config() -> dict:
         "anthropic_model": get_anthropic_model(),
         "anthropic_ideation_model": get_anthropic_model(task="ideation"),
         "export_dir": os.getenv("EXPORT_DIR"),
+        "sources": parse_sources(os.getenv("SCRAPER_SOURCES")),
     }
 
 
@@ -109,14 +110,20 @@ def run_scrapers(
     limit: Optional[int] = None,
     state: Optional[StateManager] = None,
     storage: Optional[Any] = None,
+    sources: Optional[List[str]] = None,
 ) -> list[RawJob]:
     """
     Instantiates and executes all active scrapers via the adapter interface.
-    Aggregates jobs from JobsDB, Blognone, and JobThai using per-adapter limits
+    Aggregates jobs from selected scrapers using per-adapter limits
     and passes known_ids to optimize detail fetching.
     """
     all_jobs: list[RawJob] = []
-    scrapers = get_active_scrapers()
+    effective_sources = sources if sources is not None else config.get("sources")
+    scrapers = (
+        get_active_scrapers(sources=effective_sources)
+        if effective_sources is not None
+        else get_active_scrapers()
+    )
     keywords = config.get("keywords") or _csv_env("SEARCH_KEYWORDS", DEFAULT_KEYWORDS)
 
     known_ids: set[str] = set()
@@ -211,6 +218,7 @@ def run_alert_pipeline(
     config: dict,
     state: Optional[StateManager] = None,
     notifier: Optional[TelegramNotifier] = None,
+    sources: Optional[List[str]] = None,
 ) -> int:
     """
     Fast path: Scrapes jobs, filters them, and sends Telegram alerts.
@@ -227,7 +235,7 @@ def run_alert_pipeline(
             notifier = None
 
     try:
-        raw_jobs = run_scrapers(config, state=state)
+        raw_jobs = run_scrapers(config, state=state, sources=sources)
         print(f"[Main] Total raw jobs scraped: {len(raw_jobs)}")
 
         new_jobs = state.filter_new_jobs(raw_jobs)
@@ -346,6 +354,7 @@ def run_full_pipeline(
     target_role: Optional[str] = None,
     turso: Optional[TursoClient] = None,
     storage: Optional[Any] = None,
+    sources: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Full end-to-end pipeline:
@@ -381,7 +390,7 @@ def run_full_pipeline(
 
     try:
         # Step 1: Scrape
-        raw_jobs = run_scrapers(config, state=state, storage=active_storage)
+        raw_jobs = run_scrapers(config, state=state, storage=active_storage, sources=sources)
         results["scraped"] = len(raw_jobs)
         print(f"[Main] Total raw jobs scraped: {len(raw_jobs)}")
 
@@ -538,10 +547,22 @@ def build_parser() -> argparse.ArgumentParser:
         help=f"Limit number of jobs for LLM extraction (default: {DEFAULT_EXTRACTION_LIMIT})",
     )
     run_parser.add_argument("--role", type=str, default=None, help="Target role for portfolio spec")
+    run_parser.add_argument(
+        "--sources",
+        type=str,
+        default=None,
+        help="Comma-separated scraper sources to run (supported: jobthai, blognone, jobsdb; default: jobthai,blognone)",
+    )
 
     # alert subcommand
     alert_parser = subparsers.add_parser("alert", help="Run fast scraper and Telegram alerts only")
     alert_parser.add_argument("--limit", type=int, default=None, help="Limit scraped jobs")
+    alert_parser.add_argument(
+        "--sources",
+        type=str,
+        default=None,
+        help="Comma-separated scraper sources to run (supported: jobthai, blognone, jobsdb; default: jobthai,blognone)",
+    )
 
     # analyze subcommand
     analyze_parser = subparsers.add_parser("analyze", help="Analyze market database and generate portfolio blueprint")
@@ -581,20 +602,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    config = get_config()
-
     try:
+        config = get_config()
+        cli_sources = parse_sources(getattr(args, "sources", None))
+
         # Default with no arguments is "run --all" for backwards compatibility
         if args.command is None or args.command == "run":
             limit = getattr(args, "limit", DEFAULT_EXTRACTION_LIMIT)
             if limit is None:
                 limit = DEFAULT_EXTRACTION_LIMIT
             role = getattr(args, "role", None)
-            run_full_pipeline(config=config, limit=limit, target_role=role)
+            run_full_pipeline(config=config, limit=limit, target_role=role, sources=cli_sources)
             return 0
 
         elif args.command == "alert":
-            run_alert_pipeline(config=config)
+            run_alert_pipeline(config=config, sources=cli_sources)
             return 0
 
         elif args.command == "analyze":

@@ -78,15 +78,31 @@ class TestRawJobModel(unittest.TestCase):
 class TestScrapersFactory(unittest.TestCase):
     def test_get_active_scrapers(self):
         scrapers = get_active_scrapers()
-        self.assertEqual(len(scrapers), 3)
+        self.assertEqual(len(scrapers), 2)
 
         classes = [s.__class__.__name__ for s in scrapers]
-        self.assertIn("JobsDBScraper", classes)
-        self.assertIn("BlognoneScraper", classes)
         self.assertIn("JobThaiScraper", classes)
+        self.assertIn("BlognoneScraper", classes)
+        self.assertNotIn("JobsDBScraper", classes)
 
         for s in scrapers:
             self.assertIsInstance(s, BaseScraper)
+
+    def test_get_active_scrapers_supports_explicit_sources_and_rejects_unknown(self):
+        default_scrapers = get_active_scrapers()
+        self.assertEqual(
+            [s.__class__.__name__ for s in default_scrapers],
+            ["JobThaiScraper", "BlognoneScraper"],
+        )
+
+        only_jobthai = get_active_scrapers(sources=["jobthai"])
+        self.assertEqual([type(s) for s in only_jobthai], [JobThaiScraper])
+
+        combo = get_active_scrapers(sources="blognone,jobsdb")
+        self.assertEqual([type(s) for s in combo], [BlognoneScraper, JobsDBScraper])
+
+        with self.assertRaises(ValueError):
+            get_active_scrapers(sources="unknown_board")
 
 
 class TestJobsDBScraper(unittest.TestCase):
@@ -834,6 +850,143 @@ class TestJobThaiScraper(unittest.TestCase):
             self.assertEqual(len(jobs), 1)
             mock_sleep.assert_called_with(scraper.REQUEST_DELAY)
 
+    def test_is_industrial_noise_title_excludes_english_and_thai_factory_roles(self):
+        from src.scrapers.jobthai import is_industrial_noise_title
+
+        noisy_titles = [
+            "Mechanical Engineer",
+            "Electrical Maintenance Engineer",
+            "Process Engineer",
+            "Production Engineer (Factory)",
+            "Civil Engineer",
+            "Chemical Engineer",
+            "PLC Automation Engineer",
+            "HVAC Design Engineer",
+            "วิศวกรเครื่องกล",
+            "วิศวกรไฟฟ้าและซ่อมบำรุง",
+            "วิศวกรการผลิต",
+            "วิศวกรโยธา",
+            "วิศวกรโรงงาน",
+        ]
+        for title in noisy_titles:
+            with self.subTest(title=title):
+                self.assertIsNotNone(is_industrial_noise_title(title))
+
+    def test_is_industrial_noise_title_preserves_software_and_boundary_safe_titles(self):
+        from src.scrapers.jobthai import is_industrial_noise_title
+
+        keep_titles = [
+            "Junior Backend Developer (Production Support)",
+            "Data Processing Engineer (Python)",
+            "Software Maintenance Engineer",
+            "DevOps & Cloud Engineer",
+            "QA Automation Engineer",
+            "Python / Odoo Backend Developer",
+            "Complicated API Developer",
+            "นักพัฒนาซอฟต์แวร์",
+        ]
+        for title in keep_titles:
+            with self.subTest(title=title):
+                self.assertIsNone(is_industrial_noise_title(title))
+
+    @patch("time.sleep")
+    @patch("requests.Session.get")
+    def test_jobthai_scrape_drops_industrial_noise_before_detail_fetch(self, mock_get, mock_sleep):
+        scraper = JobThaiScraper(fetch_details=True)
+        search_resp = MagicMock()
+        search_resp.status_code = 200
+        search_resp.json.return_value = {
+            "data": {
+                "searchJobs": {
+                    "data": {
+                        "total": 3,
+                        "data": [
+                            {"id": 101, "jobTitle": "Mechanical Engineer", "companyName": "Factory A"},
+                            {"id": 102, "jobTitle": "วิศวกรไฟฟ้า", "companyName": "Factory B"},
+                            {"id": 103, "jobTitle": "Junior Python Developer", "companyName": "Tech C"},
+                        ],
+                    }
+                }
+            }
+        }
+        mock_get.return_value = search_resp
+
+        with patch.object(scraper, "_fetch_job_description", return_value="Python API") as mock_desc:
+            jobs = scraper.scrape(keywords=["engineer"], limit=10)
+            self.assertEqual([j.id for j in jobs], ["jobthai_103"])
+            self.assertEqual(mock_desc.call_count, 1)
+            self.assertEqual(mock_sleep.call_count, 1)
+
+    @patch("time.sleep")
+    @patch("requests.Session.get")
+    def test_jobthai_pre_parse_dedupe_avoids_duplicate_detail_fetch_across_keywords(self, mock_get, mock_sleep):
+        scraper = JobThaiScraper(fetch_details=True)
+        search_resp = MagicMock()
+        search_resp.status_code = 200
+        search_resp.json.return_value = self.mock_graphql_search
+        mock_get.return_value = search_resp
+
+        with patch.object(scraper, "_fetch_job_description", return_value="ERP details") as mock_desc:
+            jobs = scraper.scrape(keywords=["python", "backend"], limit=10, known_ids=set())
+            self.assertEqual(len(jobs), 1)
+            self.assertEqual(jobs[0].id, "jobthai_1547764")
+            self.assertEqual(mock_desc.call_count, 1)
+
+    @patch("time.sleep")
+    @patch("requests.Session.get")
+    def test_jobthai_caps_detail_fetches_per_run_at_max_detail_fetches(self, mock_get, mock_sleep):
+        cap = getattr(JobThaiScraper, "MAX_DETAIL_FETCHES", None)
+        self.assertIsNotNone(cap, "JobThaiScraper.MAX_DETAIL_FETCHES must be defined")
+
+        total_items = cap + 5
+        items = [
+            {"id": 5000 + i, "jobTitle": f"Junior Backend Developer {i}", "companyName": "Tech Co"}
+            for i in range(total_items)
+        ]
+        search_resp = MagicMock()
+        search_resp.status_code = 200
+        search_resp.json.return_value = {
+            "data": {"searchJobs": {"data": {"total": total_items, "data": items}}}
+        }
+        mock_get.return_value = search_resp
+
+        scraper = JobThaiScraper(fetch_details=True)
+        with patch.object(scraper, "_fetch_job_description", return_value="Full detail") as mock_desc:
+            jobs = scraper.scrape(keywords=["backend"], limit=total_items + 10, known_ids=set())
+            self.assertEqual(len(jobs), total_items)
+            self.assertEqual(mock_desc.call_count, cap)
+            self.assertEqual(jobs[cap].description, "")
+
+    @patch("time.sleep")
+    @patch("requests.Session.get")
+    def test_jobthai_known_ids_do_not_consume_detail_fetch_budget(self, mock_get, mock_sleep):
+        items = [
+            {"id": 7001, "jobTitle": "Junior Python Dev 1", "companyName": "Co A"},
+            {"id": 7002, "jobTitle": "Junior Python Dev 2", "companyName": "Co B"},
+            {"id": 7003, "jobTitle": "Junior Python Dev 3", "companyName": "Co C"},
+            {"id": 7004, "jobTitle": "Junior Python Dev 4", "companyName": "Co D"},
+            {"id": 7005, "jobTitle": "Junior Python Dev 5", "companyName": "Co E"},
+        ]
+        search_resp = MagicMock()
+        search_resp.status_code = 200
+        search_resp.json.return_value = {
+            "data": {"searchJobs": {"data": {"total": len(items), "data": items}}}
+        }
+        mock_get.return_value = search_resp
+
+        scraper = JobThaiScraper(fetch_details=True)
+        with patch.object(JobThaiScraper, "MAX_DETAIL_FETCHES", 2):
+            with patch.object(scraper, "_fetch_job_description", return_value="Unseen detail") as mock_desc:
+                jobs = scraper.scrape(
+                    keywords=["python"],
+                    limit=10,
+                    known_ids={"jobthai_7001", "jobthai_7002", "jobthai_7003"},
+                )
+                self.assertEqual(len(jobs), 5)
+                self.assertEqual(mock_desc.call_count, 2)
+                self.assertEqual(jobs[3].description, "Unseen detail")
+                self.assertEqual(jobs[4].description, "Unseen detail")
+
 
 class TestContractParityAndZeroNetwork(unittest.TestCase):
     @patch("requests.Session.get")
@@ -888,7 +1041,7 @@ class TestContractParityAndZeroNetwork(unittest.TestCase):
         mock_get.side_effect = get_dispatcher
         mock_post.return_value = jobthai_post_resp
 
-        scrapers = get_active_scrapers()
+        scrapers = get_active_scrapers(sources=["jobsdb", "blognone", "jobthai"])
         all_scraped_jobs = []
 
         for scraper in scrapers:

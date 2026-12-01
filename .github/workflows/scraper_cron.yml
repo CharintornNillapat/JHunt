@@ -78,7 +78,7 @@ jobs:
           SEARCH_KEYWORDS: ${{ secrets.SEARCH_KEYWORDS }}
           TITLE_FILTER: ${{ secrets.TITLE_FILTER }}
           GEMINI_ENABLED: ${{ secrets.GEMINI_ENABLED }}
-        run: uv run python main.py run --all --limit 30
+        run: uv run python main.py run --all --limit 30 --sources jobthai
 
       # ── 7. Save updated state back to cache ───────────────────────
       - name: Save job state cache

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +19,147 @@ from src.scrapers.base import BaseScraper
 from src.extractor.salary_parser import parse_salary
 
 logger = logging.getLogger("JHunt.Scrapers.JobThai")
+
+INDUSTRIAL_NOISE_EN: tuple[str, ...] = (
+    "mechanical",
+    "electrical",
+    "process",
+    "maintenance",
+    "civil",
+    "chemical",
+    "production",
+    "factory",
+    "plc",
+    "hvac",
+    "industrial",
+    "manufacturing",
+    "piping",
+    "metallurgy",
+    "instrumentation",
+    "welding",
+    "cnc",
+    "boiler",
+    "structural",
+    "geotechnical",
+    "mechatronics",
+    "safety officer",
+    "qc engineer",
+    "qa/qc engineer",
+)
+
+INDUSTRIAL_NOISE_TH: tuple[str, ...] = (
+    "วิศวกรเครื่องกล",
+    "เครื่องกล",
+    "วิศวกรไฟฟ้า",
+    "วิศวกรซ่อมบำรุง",
+    "ซ่อมบำรุง",
+    "วิศวกรการผลิต",
+    "วิศวกรผลิต",
+    "วิศวกรโยธา",
+    "โยธา",
+    "วิศวกรโรงงาน",
+    "วิศวกรเคมี",
+    "วิศวกรอุตสาหการ",
+    "ช่างไฟฟ้า",
+    "ช่างซ่อมบำรุง",
+    "จป.",
+)
+
+TECH_RESCUE_EN: tuple[str, ...] = (
+    "software",
+    "backend",
+    "back-end",
+    "frontend",
+    "front-end",
+    "fullstack",
+    "full-stack",
+    "full stack",
+    "developer",
+    "programmer",
+    "devops",
+    "sre",
+    "site reliability",
+    "cloud",
+    "data engineer",
+    "data analyst",
+    "data scientist",
+    "analytics engineer",
+    "machine learning",
+    "ai engineer",
+    "qa automation",
+    "test automation",
+    "sdet",
+    "python",
+    "java",
+    "javascript",
+    "typescript",
+    "golang",
+    "node.js",
+    "nodejs",
+    "react",
+    "flutter",
+    "ios",
+    "android",
+    "c#",
+    ".net",
+    "php",
+    "odoo",
+    "cybersecurity",
+    "network engineer",
+    "system engineer",
+    "it support",
+)
+
+TECH_RESCUE_TH: tuple[str, ...] = (
+    "โปรแกรมเมอร์",
+    "นักพัฒนาซอฟต์แวร์",
+    "วิศวกรซอฟต์แวร์",
+    "วิศวกรข้อมูล",
+    "นักวิเคราะห์ข้อมูล",
+    "นักวิทยาศาสตร์ข้อมูล",
+    "วิศวกรคลาวด์",
+    "ฟูลสแต็ก",
+    "แบ็กเอนด์",
+    "ฟรอนต์เอนด์",
+)
+
+_TECH_RESCUE_EN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (term, re.compile(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", re.IGNORECASE))
+    for term in TECH_RESCUE_EN
+)
+_INDUSTRIAL_NOISE_EN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (term, re.compile(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", re.IGNORECASE))
+    for term in INDUSTRIAL_NOISE_EN
+)
+
+
+def is_industrial_noise_title(title: Optional[str]) -> Optional[str]:
+    """
+    Returns matched industrial-engineering noise term when a job title is
+    non-software industrial/factory engineering, or None when it should be kept.
+    Tech/software rescue terms always take precedence.
+    """
+    if not title or not title.strip():
+        return None
+
+    text = title.strip()
+    lowered = text.lower()
+
+    for _, pattern in _TECH_RESCUE_EN_PATTERNS:
+        if pattern.search(text):
+            return None
+    for term in TECH_RESCUE_TH:
+        if term in lowered:
+            return None
+
+    for term, pattern in _INDUSTRIAL_NOISE_EN_PATTERNS:
+        if pattern.search(text):
+            return term
+    for term in INDUSTRIAL_NOISE_TH:
+        if term in lowered:
+            return term
+
+    return None
 
 
 class JobThaiScraper(BaseScraper):
@@ -67,11 +209,14 @@ class JobThaiScraper(BaseScraper):
 
     PAGE_SIZE = 20
     MAX_PAGES = 3
+    MAX_DETAIL_FETCHES = 60
     REQUEST_DELAY = 0.5
 
     def __init__(self, fetch_details: bool = True):
         super().__init__()
         self.fetch_details = fetch_details
+        self._detail_fetches = 0
+        self._detail_budget_logged = False
         self.session = self._build_session()
         self.session.headers.update({
             "Content-Type": "application/json",
@@ -163,23 +308,34 @@ class JobThaiScraper(BaseScraper):
             logger.debug(f"[JobThai] Detail fetch exception for job {job_id_int} (graceful fallback): {e}")
             return ""
 
+    @staticmethod
+    def _normalize_id(item: Dict[str, Any]) -> Optional[str]:
+        """Normalizes a GraphQL item id into the jobthai_{id} canonical key."""
+        raw_id = item.get("id")
+        if raw_id is None or raw_id == "":
+            return None
+        job_id_str = str(raw_id).strip()
+        if not job_id_str:
+            return None
+        return job_id_str if job_id_str.startswith("jobthai_") else f"jobthai_{job_id_str}"
+
     def _parse_job(
         self,
         item: Dict[str, Any],
         known_ids: Optional[set[str]] = None,
     ) -> Optional[RawJob]:
         """Converts JobThai GraphQL record into normalized RawJob instance."""
-        raw_id = item.get("id")
-        if not raw_id:
+        job_id = self._normalize_id(item)
+        if not job_id:
             return None
 
+        raw_id = item.get("id")
         try:
             numeric_id = int(raw_id)
         except (ValueError, TypeError):
             numeric_id = 0
 
         job_id_str = str(raw_id).strip()
-        job_id = job_id_str if job_id_str.startswith("jobthai_") else f"jobthai_{job_id_str}"
 
         title = str(item.get("jobTitle") or "").strip()
         company = str(item.get("companyName") or "").strip()
@@ -197,12 +353,22 @@ class JobThaiScraper(BaseScraper):
 
         url = self.JOB_URL.format(job_id=job_id_str)
 
-        # Retrieve job description, handling banner-only / missing formats gracefully
+        # Retrieve job description, handling banner-only / missing formats and run budget gracefully
         if known_ids and job_id in known_ids:
             description = ""
         elif self.fetch_details:
-            time.sleep(self.REQUEST_DELAY)
-            description = self._fetch_job_description(numeric_id)
+            if self._detail_fetches >= self.MAX_DETAIL_FETCHES:
+                if not self._detail_budget_logged:
+                    self._detail_budget_logged = True
+                    logger.info(
+                        f"[JobThai] Detail fetch budget reached ({self.MAX_DETAIL_FETCHES}); "
+                        "skipping remaining detail requests for this run."
+                    )
+                description = ""
+            else:
+                self._detail_fetches += 1
+                time.sleep(self.REQUEST_DELAY)
+                description = self._fetch_job_description(numeric_id)
         else:
             description = ""
         min_salary, max_salary, currency = parse_salary(salary, description)
@@ -233,6 +399,8 @@ class JobThaiScraper(BaseScraper):
         search_keywords = keywords if keywords is not None else ["python", "programmer", "developer"]
         jobs: List[RawJob] = []
         seen_ids: set[str] = set()
+        self._detail_fetches = 0
+        self._detail_budget_logged = False
 
         for kw in search_keywords:
             kw = kw.strip()
@@ -274,8 +442,21 @@ class JobThaiScraper(BaseScraper):
                     if keyword_count >= limit:
                         break
 
+                    job_id = self._normalize_id(item)
+                    if not job_id or job_id in seen_ids:
+                        continue
+
+                    raw_title = str(item.get("jobTitle") or "").strip()
+                    noise_term = is_industrial_noise_title(raw_title)
+                    if noise_term:
+                        seen_ids.add(job_id)
+                        logger.debug(
+                            f"[JobThai] Dropped industrial noise ('{noise_term}'): {raw_title}"
+                        )
+                        continue
+
                     job = self._parse_job(item, known_ids=known_ids)
-                    if not job or job.id in seen_ids:
+                    if not job:
                         continue
 
                     seen_ids.add(job.id)
