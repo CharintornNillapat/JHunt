@@ -1,12 +1,18 @@
 import json
 import re
 import shutil
+import sqlite3
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.storage.schema import SCHEMA_STATEMENTS
 WEB_SRC = ROOT / "web" / "src"
 SITE_URL_FILE = WEB_SRC / "lib" / "site-url.ts"
 TURSO_TS_FILE = WEB_SRC / "lib" / "turso.ts"
@@ -702,6 +708,125 @@ class TestMarketHelpersRedesignBehavior(unittest.TestCase):
         )
         for noise in ("Cloud", "IT Infrastructure", "NoSQL"):
             self.assertNotIn(noise, all_returned)
+
+
+class TestTursoSqlSchemaParity(unittest.TestCase):
+    def _extract_sql_literals(self, source_section: str) -> list[str]:
+        pattern = re.compile(
+            r"turso\.execute\(\s*([`\"'])\s*(SELECT\b[\s\S]*?)\1\s*\)",
+            re.IGNORECASE,
+        )
+        return [match.group(2).strip() for match in pattern.finditer(source_section)]
+
+    def test_turso_ts_queries_match_python_sqlite_schema(self):
+        turso_content = TURSO_TS_FILE.read_text(encoding="utf-8")
+
+        market_fn_match = re.search(
+            r"export async function getMarketAnalytics\(\)[\s\S]*?export const getAnalyticsData",
+            turso_content,
+        )
+        self.assertIsNotNone(market_fn_match)
+        market_sqls = self._extract_sql_literals(market_fn_match.group(0))
+        self.assertGreaterEqual(len(market_sqls), 3)
+
+        skill_gap_fn_match = re.search(
+            r"export async function getSkillGapBaseData\(\)[\s\S]*?export async function calculateSkillGap",
+            turso_content,
+        )
+        self.assertIsNotNone(skill_gap_fn_match)
+        skill_gap_sqls = self._extract_sql_literals(skill_gap_fn_match.group(0))
+        self.assertGreaterEqual(len(skill_gap_sqls), 3)
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        try:
+            for stmt in SCHEMA_STATEMENTS:
+                conn.execute(stmt)
+
+            conn.execute(
+                """
+                INSERT INTO jobs (
+                    id, title, company, url, location, salary, work_type,
+                    raw_content, source, min_salary, max_salary, currency
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "jobsdb_1001",
+                    "Junior Backend Developer",
+                    "Acme Tech",
+                    "https://example.test/jobs/1001",
+                    "Bangkok",
+                    "35,000 - 45,000 THB",
+                    "Full-time",
+                    "Python FastAPI PostgreSQL",
+                    "jobsdb",
+                    35000,
+                    45000,
+                    "THB",
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO skills_extracted (
+                    job_id, skill_name, category, experience_level,
+                    must_have_skills, nice_to_have_skills, frameworks,
+                    databases, cloud_infra, tools
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "jobsdb_1001",
+                    "Python",
+                    "language",
+                    "Junior",
+                    "Python, FastAPI",
+                    "Docker",
+                    "FastAPI",
+                    "PostgreSQL",
+                    "AWS",
+                    "Git",
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO skill_stats (skill, category, job_count, salary_count, avg_salary_thb)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                ("Python", "language", 1, 1, 40000),
+            )
+            conn.commit()
+
+            market_join_rows = conn.execute(market_sqls[0]).fetchall()
+            self.assertEqual(len(market_join_rows), 1)
+            market_row = dict(market_join_rows[0])
+            self.assertEqual(market_row["job_title"], "Junior Backend Developer")
+            self.assertEqual(market_row["min_salary"], 35000)
+            self.assertEqual(market_row["max_salary"], 45000)
+            self.assertEqual(market_row["currency"], "THB")
+
+            for sql in market_sqls[1:]:
+                rows = conn.execute(sql).fetchall()
+                self.assertEqual(len(rows), 1)
+
+            gap_join_rows = conn.execute(skill_gap_sqls[0]).fetchall()
+            self.assertEqual(len(gap_join_rows), 1)
+            self.assertEqual(dict(gap_join_rows[0])["job_title"], "Junior Backend Developer")
+
+            comp_rows = conn.execute(skill_gap_sqls[1]).fetchall()
+            self.assertEqual(len(comp_rows), 1)
+            comp_row = dict(comp_rows[0])
+            self.assertEqual(comp_row["job_title"], "Junior Backend Developer")
+            self.assertEqual(comp_row["mid_salary"], 40000.0)
+
+            for sql in skill_gap_sqls[2:]:
+                rows = conn.execute(sql).fetchall()
+                self.assertEqual(len(rows), 1)
+        finally:
+            conn.close()
+
+        self.assertIsNone(
+            re.search(r"\bs\.skill\b", turso_content),
+            "Non-existent column s.skill found in web/src/lib/turso.ts",
+        )
 
 
 if __name__ == "__main__":

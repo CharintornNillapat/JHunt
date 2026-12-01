@@ -301,7 +301,7 @@ export async function getMarketAnalytics(): Promise<MarketAnalytics | null> {
   try {
     const [skillsRes, projectsRes, skillStatsRes] = await Promise.allSettled([
       turso.execute(
-        `SELECT s.job_id, s.skill_name, s.skill, s.must_have_skills, s.nice_to_have_skills,
+        `SELECT s.job_id, s.skill_name, s.must_have_skills, s.nice_to_have_skills,
                 s.frameworks, s.databases, s.cloud_infra, s.tools, s.experience_level,
                 j.title AS job_title, j.min_salary, j.max_salary, j.currency
          FROM skills_extracted s
@@ -490,7 +490,7 @@ export async function getSkillGapBaseData(): Promise<SkillGapBaseData> {
 
       const [skillsRes, blueprintsRes, compRes] = await Promise.allSettled([
         turso.execute(
-          `SELECT s.job_id, s.skill_name, s.skill, s.must_have_skills, s.nice_to_have_skills,
+          `SELECT s.job_id, s.skill_name, s.must_have_skills, s.nice_to_have_skills,
                   s.frameworks, s.databases, s.cloud_infra, s.tools, s.experience_level, j.title AS job_title
            FROM skills_extracted s
            LEFT JOIN jobs j ON s.job_id = j.id
