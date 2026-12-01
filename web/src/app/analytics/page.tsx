@@ -1,42 +1,28 @@
 import type { Metadata } from "next";
-import nextDynamic from "next/dynamic";
+import Link from "next/link";
 import { getMarketAnalytics, calculateSkillGap } from "@/lib/turso";
-import AnalyticsSkeleton, { SkillGapSkeleton } from "@/components/AnalyticsSkeleton";
+import AnalyticsWorkspace from "@/components/AnalyticsWorkspace";
 import SpotlightCard from "@/components/SpotlightCard";
-import { Activity, Cpu, Layers, Sparkles } from "lucide-react";
+import { ArrowUpRight, Banknote, Flame, Layers, Sparkles } from "lucide-react";
 
 export const metadata: Metadata = {
-  title: "Market Intelligence & Tech Cluster Index",
+  title: "Thailand Tech Market Analytics",
   description:
-    "Empirical frequency distributions, compensation benchmarks, and cloud market share extracted from active software engineering job postings in Thailand.",
+    "In-demand programming languages, frameworks, tools, stack benchmarking, and disclosed THB salary ranges for entry-level and junior software engineers in Thailand.",
   openGraph: {
-    title: "Market Intelligence & Tech Cluster Index | JHunt",
+    title: "Thailand Tech Market Analytics | JHunt",
     description:
-      "Empirical frequency distributions, compensation benchmarks, and cloud market share extracted from active software engineering job postings in Thailand.",
+      "In-demand programming languages, frameworks, tools, stack benchmarking, and disclosed THB salary ranges for entry-level and junior software engineers in Thailand.",
     url: "/analytics",
   },
 };
 
 export const revalidate = 3600;
 
-const AnalyticsCharts = nextDynamic(
-  () => import("@/components/AnalyticsCharts"),
-  {
-    loading: () => <AnalyticsSkeleton />,
-  }
-);
-
-const SkillGapMatcher = nextDynamic(
-  () => import("@/components/SkillGapMatcher"),
-  {
-    loading: () => <SkillGapSkeleton />,
-  }
-);
-
 export default async function AnalyticsPage() {
   const [analytics, initialSkillGap] = await Promise.all([
     getMarketAnalytics(),
-    calculateSkillGap(["Python", "FastAPI"]),
+    calculateSkillGap([]),
   ]);
 
   if (!analytics) {
@@ -47,41 +33,21 @@ export default async function AnalyticsPage() {
     );
   }
 
-  const metrics = [
-    {
-      label: "Analyzed Postings",
-      value: analytics.totalJobs.toLocaleString(),
-      subtext: "Entry & Junior (0-2 yrs)",
-      icon: Layers,
-      color: "text-cyan-400",
-    },
-    {
-      label: "Skill Clusters Extracted",
-      value: analytics.totalSkills.toLocaleString(),
-      subtext: "Normalized competencies",
-      icon: Cpu,
-      color: "text-sky-400",
-    },
-    {
-      label: "Dominant Cloud Tier",
-      value: analytics.clouds[0]?.name ?? "None yet",
-      subtext: analytics.clouds[0] ? `${analytics.clouds[0].percentage}% of postings` : "",
-      icon: Activity,
-      color: "text-indigo-400",
-    },
-    {
-      label: "Generated Blueprints",
-      value: analytics.totalBlueprints.toLocaleString(),
-      subtext: "Production specs ready",
-      icon: Sparkles,
-      color: "text-emerald-400",
-    },
-  ];
+  const topSkill = analytics.topSkill ?? analytics.languages[0] ?? null;
+  const jobsSubtext =
+    analytics.analyzedPostingsCount > analytics.totalJobs
+      ? `Entry & Junior (0-2 yrs) with skills (from ${analytics.analyzedPostingsCount.toLocaleString()} postings scanned)`
+      : "Entry & Junior (0-2 yrs) with skills";
+
+  const hasSalaryAvg =
+    analytics.overallAvgSalary != null &&
+    analytics.overallAvgSalary > 0 &&
+    analytics.overallSalarySampleCount >= 5;
 
   return (
     <div className="flex-1 flex flex-col">
       {/* Header Section */}
-      <section className="relative overflow-hidden border-b border-white/[0.07] bg-gradient-to-b from-[#08080a] via-[#0d0e12]/50 to-[#08080a] py-12 sm:py-16">
+      <section className="relative overflow-hidden border-b border-white/[0.07] bg-gradient-to-b from-[#08080a] via-[#0d0e12]/50 to-[#08080a] py-10 sm:py-14">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
           <div className="max-w-3xl">
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono tracking-wide mb-4 shadow-sm">
@@ -89,20 +55,19 @@ export default async function AnalyticsPage() {
                 <span className="animate-ping motion-reduce:hidden absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-400" />
               </span>
-              <span>CONTINUOUS INGESTION METRICS</span>
+              <span>Thailand Entry & Junior Tech Market</span>
             </div>
 
             <h1 className="text-3xl sm:text-5xl font-extrabold tracking-tight text-white mb-4">
-              Market Intelligence &{" "}
+              Thailand Tech Market{" "}
               <span className="bg-gradient-to-r from-cyan-400 via-sky-300 to-indigo-400 bg-clip-text text-transparent">
-                Tech Cluster Index
+                Analytics
               </span>
             </h1>
 
             <p className="text-zinc-400 text-sm sm:text-base leading-relaxed">
-              Empirical frequency distributions extracted from entry-level and junior (0-2 yrs)
-              software engineering job postings across Bangkok and Thailand. Verifiable tech stack
-              requirements and THB compensation benchmarks.
+              Explore the most requested skills for entry-level and junior (0-2 yrs) engineering
+              roles in Thailand, benchmark your own stack, and check disclosed THB monthly salaries.
             </p>
           </div>
         </div>
@@ -110,37 +75,84 @@ export default async function AnalyticsPage() {
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full space-y-10">
-        {/* Metric HUD Spotlight Cards */}
+        {/* 4 Job-Seeker KPI Cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {metrics.map((m) => {
-            const Icon = m.icon;
-            return (
-              <SpotlightCard
-                key={m.label}
-                className="p-5 flex flex-col justify-between"
-              >
-                <div>
-                  <div className="flex items-center justify-between text-zinc-500 mb-3">
-                    <span className="text-xs font-mono">{m.label}</span>
-                    <Icon className={`h-4 w-4 ${m.color}`} />
-                  </div>
-                  <div className="text-2xl sm:text-3xl font-bold font-mono text-white tracking-tight">
-                    {m.value}
-                  </div>
-                  <div className="text-[11px] text-zinc-500 mt-1 font-mono">
-                    {m.subtext}
-                  </div>
+          <SpotlightCard className="p-5 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-zinc-400 mb-3">
+                <span className="text-xs font-mono">Analyzed Junior Jobs</span>
+                <Layers className="h-4 w-4 text-cyan-400" />
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white tracking-tight">
+                {analytics.totalJobs.toLocaleString()}
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-1 font-mono">
+                {jobsSubtext}
+              </div>
+            </div>
+          </SpotlightCard>
+
+          <SpotlightCard className="p-5 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-zinc-400 mb-3">
+                <span className="text-xs font-mono">#1 Most Requested Skill</span>
+                <Flame className="h-4 w-4 text-sky-400" />
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold font-mono text-white tracking-tight truncate">
+                {topSkill ? topSkill.name : "None yet"}
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-1 font-mono tabular-nums">
+                {topSkill
+                  ? `${topSkill.percentage ?? 0}% of jobs (n=${topSkill.count.toLocaleString()})`
+                  : "Waiting for extracted skills"}
+              </div>
+            </div>
+          </SpotlightCard>
+
+          <SpotlightCard className="p-5 flex flex-col justify-between">
+            <div>
+              <div className="flex items-center justify-between text-zinc-400 mb-3">
+                <span className="text-xs font-mono">Junior Avg Salary</span>
+                <Banknote className="h-4 w-4 text-indigo-400" />
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white tracking-tight">
+                {hasSalaryAvg ? `฿${analytics.overallAvgSalary!.toLocaleString()}/mo` : "N/A"}
+              </div>
+              <div className="text-[11px] text-zinc-400 mt-1 font-mono tabular-nums">
+                {hasSalaryAvg
+                  ? `Disclosed THB postings (n=${analytics.overallSalarySampleCount})`
+                  : "Needs 5+ disclosed THB postings"}
+              </div>
+            </div>
+          </SpotlightCard>
+
+          <Link
+            href="/"
+            className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#08080a] group"
+          >
+            <SpotlightCard className="p-5 h-full flex flex-col justify-between group-hover:border-emerald-500/40 transition-colors">
+              <div>
+                <div className="flex items-center justify-between text-zinc-400 mb-3">
+                  <span className="text-xs font-mono">Portfolio Blueprints</span>
+                  <Sparkles className="h-4 w-4 text-emerald-400" />
                 </div>
-              </SpotlightCard>
-            );
-          })}
+                <div className="text-2xl sm:text-3xl font-bold font-mono tabular-nums text-white tracking-tight">
+                  {analytics.totalBlueprints.toLocaleString()}
+                </div>
+                <div className="text-[11px] text-emerald-400 group-hover:text-emerald-300 mt-1 font-mono inline-flex items-center gap-1">
+                  <span>Browse project specs</span>
+                  <ArrowUpRight className="h-3 w-3" />
+                </div>
+              </div>
+            </SpotlightCard>
+          </Link>
         </div>
 
-        {/* Charts Section */}
-        <AnalyticsCharts analytics={analytics} />
-
-        {/* Interactive Skill Gap Matcher & ROI Career Engine */}
-        <SkillGapMatcher initialData={initialSkillGap} />
+        {/* Unified Interactive Workspace */}
+        <AnalyticsWorkspace
+          analytics={analytics}
+          initialSkillGap={initialSkillGap}
+        />
       </main>
     </div>
   );

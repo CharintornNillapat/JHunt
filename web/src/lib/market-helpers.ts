@@ -143,6 +143,60 @@ export const KNOWN_FWS: ReadonlySet<string> = new Set([
   "nodejs",
   "node.js",
   "nestjs",
+  ".net",
+  "angular",
+  "laravel",
+  "flask",
+  "svelte",
+  "nuxt",
+]);
+
+export const KNOWN_TOOLS: ReadonlySet<string> = new Set([
+  "rest api",
+  "graphql",
+  "ci/cd",
+  "github actions",
+  "power bi",
+  "tableau",
+  "data analytics",
+  "dbt",
+  "airflow",
+  "apache airflow",
+  "spark",
+  "apache spark",
+  "pandas",
+  "excel",
+  "git",
+  "linux",
+  "jenkins",
+  "prometheus",
+  "grafana",
+  "ansible",
+  "helm",
+]);
+
+const GENERIC_NOISE_SKILLS: ReadonlySet<string> = new Set([
+  "cloud",
+  "cloud computing",
+  "it infrastructure",
+  "infrastructure",
+  "nosql",
+  "no sql",
+  "database",
+  "databases",
+  "software development",
+  "software engineering",
+  "programming",
+  "web development",
+  "backend",
+  "frontend",
+  "fullstack",
+  "full stack",
+  "data",
+  "ai",
+  "it",
+  "tech",
+  "technology",
 ]);
 
 const BASELINE_NOISE_TOOLS: ReadonlySet<string> = new Set([
@@ -235,7 +289,14 @@ export function canonicalizeSkill(raw: string): { canonical: string; lower: stri
     canonical = "Express";
   } else if (lower === "github actions") canonical = "GitHub Actions";
   else if (lower === "powerbi" || lower === "power bi") canonical = "Power BI";
-  else if (lower === "bigquery" || lower === "google bigquery") canonical = "BigQuery";
+  else if (
+    lower === "data analysis" ||
+    lower === "data analytics" ||
+    lower === "data-analysis" ||
+    lower === "data-analytics"
+  ) {
+    canonical = "Data Analytics";
+  } else if (lower === "bigquery" || lower === "google bigquery") canonical = "BigQuery";
   else if (lower === "k8s" || lower === "kubernetes") canonical = "Kubernetes";
   else if (lower === "ts" || lower === "typescript") canonical = "TypeScript";
   else if (lower === "js" || lower === "javascript") canonical = "JavaScript";
@@ -276,8 +337,11 @@ export function classifySkillCategory(
   if (KNOWN_CLOUDS.has(lower)) return "cloud";
   if (KNOWN_DBS.has(lower)) return "database";
   if (KNOWN_FWS.has(lower)) return "framework";
+  if (KNOWN_TOOLS.has(lower)) return "tool";
+  if (defaultCategory === "language") {
+    return "other";
+  }
   if (
-    defaultCategory === "language" ||
     defaultCategory === "cloud" ||
     defaultCategory === "database" ||
     defaultCategory === "framework" ||
@@ -294,6 +358,14 @@ export function isNonEngineeringSkill(skillName: string): boolean {
   if (NON_ENGINEERING_SKILLS.has(rawLower)) return true;
   const { lower } = canonicalizeSkill(skillName);
   return NON_ENGINEERING_SKILLS.has(lower);
+}
+
+export function isGenericNoiseSkill(skillName: string): boolean {
+  const rawLower = (skillName ?? "").trim().toLowerCase();
+  if (!rawLower) return false;
+  if (GENERIC_NOISE_SKILLS.has(rawLower)) return true;
+  const { lower } = canonicalizeSkill(skillName);
+  return GENERIC_NOISE_SKILLS.has(lower);
 }
 
 export function cleanBlueprintTechStack(rawStack: string | string[]): string[] {
@@ -338,12 +410,172 @@ export interface SkillMetricItem {
   name: string;
   count: number;
   percentage: number;
+  category?: string;
 }
 
 export interface MergedCompensatedSkill {
   skill: string;
   avg_salary: number;
+  min_salary?: number;
+  max_salary?: number;
   sample_count: number;
+}
+
+export type MarketRole =
+  | "Backend"
+  | "Frontend"
+  | "Full-Stack"
+  | "Data"
+  | "AI/ML"
+  | "DevOps"
+  | "Other";
+
+export const MARKET_ROLES: readonly MarketRole[] = [
+  "Backend",
+  "Frontend",
+  "Full-Stack",
+  "Data",
+  "AI/ML",
+  "DevOps",
+];
+
+const THAI_ROLE_KEYWORDS: ReadonlyArray<{ role: MarketRole; keywords: readonly string[] }> = [
+  { role: "Full-Stack", keywords: ["ฟูลสแต็ก", "เต็มรูปแบบ"] },
+  {
+    role: "Data",
+    keywords: ["วิศวกรข้อมูล", "นักวิเคราะห์ข้อมูล", "นักวิทยาศาสตร์ข้อมูล", "ข้อมูลขนาดใหญ่"],
+  },
+  {
+    role: "AI/ML",
+    keywords: ["วิศวกรปัญญาประดิษฐ์", "วิศวกร ai", "วิศวกรเอไอ", "ปัญญาประดิษฐ์", "การเรียนรู้ของเครื่อง"],
+  },
+  { role: "DevOps", keywords: ["วิศวกรคลาวด์", "วิศวกรระบบ"] },
+  { role: "Frontend", keywords: ["นักพัฒนาฟรอนต์เอนด์", "ฟรอนต์เอนด์", "ส่วนหน้า"] },
+  { role: "Backend", keywords: ["นักพัฒนาแบ็กเอนด์", "แบ็กเอนด์", "ส่วนหลัง"] },
+];
+
+const ENGLISH_ROLE_PATTERNS: ReadonlyArray<{ role: MarketRole; pattern: RegExp }> = [
+  { role: "Full-Stack", pattern: /\b(?:full[-\s]?stack|fullstack)\b/i },
+  {
+    role: "Data",
+    pattern:
+      /\b(?:data\s+(?:engineer|analyst|scientist|architect)|bi\s+developer|business\s+intelligence|etl\s+developer|big\s+data|analytics\s+engineer)\b/i,
+  },
+  {
+    role: "AI/ML",
+    pattern:
+      /\b(?:ai\s+engineer|machine\s+learning|ml\s+engineer|deep\s+learning|computer\s+vision|nlp\s+engineer|llm\s+engineer|ai\s+researcher)\b/i,
+  },
+  {
+    role: "DevOps",
+    pattern:
+      /\b(?:devops|sre|site\s+reliability|cloud\s+engineer|cloud\s+architect|platform\s+engineer|infrastructure\s+engineer|sysadmin)\b/i,
+  },
+  {
+    role: "Frontend",
+    pattern:
+      /\b(?:front[-\s]?end|frontend|ui\/ux\s+developer|client[-\s]?side|react\s+developer|vue\s+developer|angular\s+developer)\b/i,
+  },
+  {
+    role: "Backend",
+    pattern:
+      /(?:\b(?:back[-\s]?end|backend|server[-\s]?side|api\s+developer|golang\s+developer|go\s+developer|python\s+developer|java\s+developer|node(?:\.js)?\s+developer|php\s+developer)\b|(?<![a-z0-9])(?:\.net|c#)\s+developer\b)/i,
+  },
+];
+
+const FRONTEND_SIGNATURES: ReadonlySet<string> = new Set([
+  "react", "vue", "vue.js", "angular", "next.js", "nuxt", "svelte", "typescript",
+  "javascript", "html", "css", "tailwind", "tailwind css", "redux", "webpack",
+]);
+
+const BACKEND_SIGNATURES: ReadonlySet<string> = new Set([
+  "go", "golang", "java", "python", "fastapi", "django", "flask", "spring",
+  "spring boot", "node.js", "express", "nestjs", "nest.js", "c#", ".net", "php",
+  "laravel", "postgresql", "mysql", "mongodb", "redis", "rest api", "grpc", "graphql",
+]);
+
+const DATA_SIGNATURES: ReadonlySet<string> = new Set([
+  "spark", "apache spark", "airflow", "apache airflow", "dbt", "sql", "bigquery",
+  "snowflake", "hadoop", "databricks", "kafka", "apache kafka", "pandas", "power bi", "data analytics",
+]);
+
+const AI_SIGNATURES: ReadonlySet<string> = new Set([
+  "pytorch", "tensorflow", "keras", "opencv", "scikit-learn", "huggingface",
+  "transformers", "langchain", "llama", "deep learning", "nlp", "llm",
+]);
+
+const DEVOPS_SIGNATURES: ReadonlySet<string> = new Set([
+  "kubernetes", "k8s", "docker", "terraform", "ansible", "ci/cd", "github actions",
+  "aws", "gcp", "azure", "helm", "prometheus", "grafana", "jenkins",
+]);
+
+const GENERIC_DEV_THAI: readonly string[] = [
+  "โปรแกรมเมอร์",
+  "นักพัฒนาซอฟต์แวร์",
+  "วิศวกรซอฟต์แวร์",
+  "นักพัฒนา",
+];
+
+const GENERIC_DEV_ENGLISH = /\b(?:software\s+(?:engineer|developer)|developer|programmer|coder)\b/i;
+
+function hasAnySignature(skills: ReadonlySet<string>, signatures: ReadonlySet<string>): boolean {
+  for (const s of skills) {
+    if (signatures.has(s)) return true;
+  }
+  return false;
+}
+
+export function classifyJobRole(
+  title: string | null | undefined,
+  skills?: readonly string[]
+): MarketRole {
+  const titleClean = (title ?? "").trim();
+  const titleLower = titleClean.toLowerCase();
+
+  for (const entry of THAI_ROLE_KEYWORDS) {
+    for (const kw of entry.keywords) {
+      if (titleLower.includes(kw)) {
+        return entry.role;
+      }
+    }
+  }
+
+  for (const entry of ENGLISH_ROLE_PATTERNS) {
+    if (entry.pattern.test(titleClean)) {
+      return entry.role;
+    }
+  }
+
+  if (skills && skills.length > 0) {
+    const normalized = new Set<string>();
+    for (const raw of skills) {
+      const { lower } = canonicalizeSkill(raw);
+      if (lower) normalized.add(lower);
+    }
+    const hasFe = hasAnySignature(normalized, FRONTEND_SIGNATURES);
+    const hasBe = hasAnySignature(normalized, BACKEND_SIGNATURES);
+    const hasData = hasAnySignature(normalized, DATA_SIGNATURES);
+    const hasAi = hasAnySignature(normalized, AI_SIGNATURES);
+    const hasDevops = hasAnySignature(normalized, DEVOPS_SIGNATURES);
+
+    if (hasFe && hasBe) return "Full-Stack";
+    if (hasAi) return "AI/ML";
+    if (hasData) return "Data";
+    if (hasDevops && !hasBe && !hasFe) return "DevOps";
+    if (hasFe && !hasBe) return "Frontend";
+    if (hasBe) return "Backend";
+  }
+
+  for (const kw of GENERIC_DEV_THAI) {
+    if (titleLower.includes(kw)) {
+      return "Backend";
+    }
+  }
+  if (GENERIC_DEV_ENGLISH.test(titleClean)) {
+    return "Backend";
+  }
+
+  return "Other";
 }
 
 export function computeSkillPercentage(count: number, denominator: number): number {
@@ -366,6 +598,7 @@ export function mergeSkillStatsRows(
   clouds: SkillMetricItem[];
   databases: SkillMetricItem[];
   frameworks: SkillMetricItem[];
+  cloudAndTools: SkillMetricItem[];
   topCompensatedSkills: MergedCompensatedSkill[];
 } {
   const merged = new Map<
@@ -384,7 +617,9 @@ export function mergeSkillStatsRows(
 
   for (const row of rows) {
     const { canonical, lower } = canonicalizeSkill(String(row.skill ?? ""));
-    if (!lower) continue;
+    if (!lower || isNonEngineeringSkill(canonical) || isGenericNoiseSkill(canonical)) {
+      continue;
+    }
 
     const jobCount = Math.max(0, Number(row.job_count ?? 0));
     const salaryCount = Math.max(0, Number(row.salary_count ?? 0));
@@ -423,10 +658,10 @@ export function mergeSkillStatsRows(
   // Clamp denominator so pre-rollup cache never yields > 100% shares
   const effectiveDenominator = Math.max(analyzedJobsCount, maxMergedJobCount, 1);
 
-  const partitionCategory = (cat: string): SkillMetricItem[] => {
+  const partitionCategories = (cats: ReadonlySet<string>): SkillMetricItem[] => {
     const items: SkillMetricItem[] = [];
     for (const entry of merged.values()) {
-      if (entry.category === cat) {
+      if (cats.has(entry.category)) {
         items.push({
           name: entry.canonical,
           count: entry.jobCount,
@@ -436,16 +671,12 @@ export function mergeSkillStatsRows(
     }
     return items
       .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.name.localeCompare(b.name)))
-      .slice(0, 8);
+      .slice(0, 10);
   };
 
   const topCompensatedSkills: MergedCompensatedSkill[] = [];
   for (const entry of merged.values()) {
-    if (
-      entry.salaryCount >= 5 &&
-      entry.weightedSalarySum > 0 &&
-      !isNonEngineeringSkill(entry.canonical)
-    ) {
+    if (entry.salaryCount >= 5 && entry.weightedSalarySum > 0) {
       topCompensatedSkills.push({
         skill: entry.canonical,
         avg_salary: Math.round(entry.weightedSalarySum / entry.salaryCount),
@@ -457,10 +688,295 @@ export function mergeSkillStatsRows(
 
   return {
     totalSkillMentions,
-    languages: partitionCategory("language"),
-    clouds: partitionCategory("cloud"),
-    databases: partitionCategory("database"),
-    frameworks: partitionCategory("framework"),
+    languages: partitionCategories(new Set(["language"])),
+    clouds: partitionCategories(new Set(["cloud"])),
+    databases: partitionCategories(new Set(["database"])),
+    frameworks: partitionCategories(new Set(["framework"])),
+    cloudAndTools: partitionCategories(new Set(["cloud", "tool"])),
+    topCompensatedSkills: topCompensatedSkills.slice(0, 10),
+  };
+}
+
+export interface RawJobMarketRow {
+  job_id: string;
+  title?: string | null;
+  experience_level?: string | null;
+  min_salary?: number | null;
+  max_salary?: number | null;
+  currency?: string | null;
+  skills: readonly string[];
+}
+
+export interface RoleSkillMetrics {
+  jobCount: number;
+  all: SkillMetricItem[];
+  languages: SkillMetricItem[];
+  frameworks: SkillMetricItem[];
+  databases: SkillMetricItem[];
+  cloudAndTools: SkillMetricItem[];
+}
+
+export interface RoleBreakdownItem {
+  role: MarketRole;
+  count: number;
+  percentage: number;
+}
+
+export interface AggregatedMarketData {
+  analyzedPostingsCount: number;
+  jobsWithSkillsCount: number;
+  totalSkillMentions: number;
+  topSkill: SkillMetricItem | null;
+  overallAvgSalary: number | null;
+  overallSalarySampleCount: number;
+  roleBreakdown: RoleBreakdownItem[];
+  skillsByRole: Record<string, RoleSkillMetrics>;
+  languages: SkillMetricItem[];
+  clouds: SkillMetricItem[];
+  databases: SkillMetricItem[];
+  frameworks: SkillMetricItem[];
+  cloudAndTools: SkillMetricItem[];
+  topCompensatedSkills: MergedCompensatedSkill[];
+}
+
+function buildRoleSkillMetrics(
+  skillCounts: Map<string, { name: string; count: number; category: string }>,
+  jobCount: number
+): RoleSkillMetrics {
+  const allItems: SkillMetricItem[] = [];
+  for (const entry of skillCounts.values()) {
+    allItems.push({
+      name: entry.name,
+      count: entry.count,
+      percentage: computeSkillPercentage(entry.count, jobCount),
+      category: entry.category,
+    });
+  }
+  allItems.sort((a, b) => (b.count !== a.count ? b.count - a.count : a.name.localeCompare(b.name)));
+
+  return {
+    jobCount,
+    all: allItems.slice(0, 12),
+    languages: allItems.filter((i) => i.category === "language").slice(0, 10),
+    frameworks: allItems.filter((i) => i.category === "framework").slice(0, 10),
+    databases: allItems.filter((i) => i.category === "database").slice(0, 10),
+    cloudAndTools: allItems
+      .filter((i) => i.category === "cloud" || i.category === "tool")
+      .slice(0, 10),
+  };
+}
+
+export function aggregateMarketRows(
+  rows: readonly RawJobMarketRow[]
+): AggregatedMarketData {
+  const dedupedById = new Map<
+    string,
+    {
+      title: string | null;
+      experience_level: string | null;
+      min_salary: number | null;
+      max_salary: number | null;
+      currency: string | null;
+      skills: string[];
+    }
+  >();
+
+  for (const row of rows) {
+    const jobId = String(row.job_id ?? "").trim();
+    if (!jobId) continue;
+    const existing = dedupedById.get(jobId);
+    if (!existing) {
+      dedupedById.set(jobId, {
+        title: row.title ?? null,
+        experience_level: row.experience_level ?? null,
+        min_salary: row.min_salary ?? null,
+        max_salary: row.max_salary ?? null,
+        currency: row.currency ?? null,
+        skills: [...row.skills],
+      });
+    } else {
+      if (!existing.title && row.title) existing.title = row.title;
+      if (!existing.experience_level && row.experience_level) {
+        existing.experience_level = row.experience_level;
+      }
+      if ((existing.min_salary == null || existing.max_salary == null) && row.min_salary != null) {
+        existing.min_salary = row.min_salary;
+        existing.max_salary = row.max_salary ?? row.min_salary;
+        existing.currency = row.currency ?? existing.currency;
+      }
+      for (const s of row.skills) {
+        existing.skills.push(s);
+      }
+    }
+  }
+
+  let analyzedPostingsCount = 0;
+  let jobsWithSkillsCount = 0;
+  let totalSkillMentions = 0;
+
+  let overallSalarySum = 0;
+  let overallSalaryCount = 0;
+
+  const allSkillCounts = new Map<string, { name: string; count: number; category: string }>();
+  const roleJobCounts = new Map<MarketRole, number>();
+  const roleSkillCounts = new Map<MarketRole, Map<string, { name: string; count: number; category: string }>>();
+  for (const role of MARKET_ROLES) {
+    roleJobCounts.set(role, 0);
+    roleSkillCounts.set(role, new Map());
+  }
+
+  const salaryStats = new Map<
+    string,
+    { canonical: string; sumMid: number; minObserved: number; maxObserved: number; count: number }
+  >();
+
+  for (const job of dedupedById.values()) {
+    if (isExcludedExperienceLevel(job.experience_level)) continue;
+    if (isSeniorTitle(job.title) !== null) continue;
+
+    analyzedPostingsCount += 1;
+
+    const cleanedMap = new Map<string, { name: string; category: string }>();
+    for (const rawToken of job.skills) {
+      const { canonical, lower } = canonicalizeSkill(String(rawToken ?? ""));
+      if (!lower || isNonEngineeringSkill(canonical) || isGenericNoiseSkill(canonical)) {
+        continue;
+      }
+      if (!cleanedMap.has(lower)) {
+        cleanedMap.set(lower, {
+          name: canonical,
+          category: classifySkillCategory(canonical),
+        });
+      }
+    }
+
+    const currency = String(job.currency ?? "").trim().toUpperCase();
+    const rawMin = job.min_salary != null ? Number(job.min_salary) : 0;
+    const rawMax = job.max_salary != null ? Number(job.max_salary) : 0;
+    const hasValidThbSalary =
+      currency === "THB" &&
+      Number.isFinite(rawMin) &&
+      Number.isFinite(rawMax) &&
+      rawMin > 0 &&
+      rawMax > 0;
+
+    if (hasValidThbSalary) {
+      const low = Math.min(rawMin, rawMax);
+      const high = Math.max(rawMin, rawMax);
+      const mid = (low + high) / 2;
+      overallSalarySum += mid;
+      overallSalaryCount += 1;
+
+      for (const [lower, info] of cleanedMap.entries()) {
+        const sEntry = salaryStats.get(lower);
+        if (!sEntry) {
+          salaryStats.set(lower, {
+            canonical: info.name,
+            sumMid: mid,
+            minObserved: low,
+            maxObserved: high,
+            count: 1,
+          });
+        } else {
+          sEntry.sumMid += mid;
+          if (low < sEntry.minObserved) sEntry.minObserved = low;
+          if (high > sEntry.maxObserved) sEntry.maxObserved = high;
+          sEntry.count += 1;
+        }
+      }
+    }
+
+    if (cleanedMap.size === 0) {
+      continue;
+    }
+
+    jobsWithSkillsCount += 1;
+    totalSkillMentions += cleanedMap.size;
+
+    const canonicalList = Array.from(cleanedMap.values()).map((v) => v.name);
+    const role = classifyJobRole(job.title, canonicalList);
+    if (role !== "Other") {
+      roleJobCounts.set(role, (roleJobCounts.get(role) ?? 0) + 1);
+    }
+    const targetRoleMap = role !== "Other" ? roleSkillCounts.get(role) : undefined;
+
+    for (const [lower, info] of cleanedMap.entries()) {
+      const existingAll = allSkillCounts.get(lower);
+      if (existingAll) {
+        existingAll.count += 1;
+      } else {
+        allSkillCounts.set(lower, { name: info.name, count: 1, category: info.category });
+      }
+      if (targetRoleMap) {
+        const existingRole = targetRoleMap.get(lower);
+        if (existingRole) {
+          existingRole.count += 1;
+        } else {
+          targetRoleMap.set(lower, { name: info.name, count: 1, category: info.category });
+        }
+      }
+    }
+  }
+
+  const allMetrics = buildRoleSkillMetrics(allSkillCounts, jobsWithSkillsCount);
+  const clouds = Array.from(allSkillCounts.values())
+    .filter((entry) => entry.category === "cloud")
+    .map((entry) => ({
+      name: entry.name,
+      count: entry.count,
+      percentage: computeSkillPercentage(entry.count, jobsWithSkillsCount),
+      category: entry.category,
+    }))
+    .sort((a, b) => (b.count !== a.count ? b.count - a.count : a.name.localeCompare(b.name)))
+    .slice(0, 10);
+
+  const skillsByRole: Record<string, RoleSkillMetrics> = {
+    All: allMetrics,
+  };
+  const roleBreakdown: RoleBreakdownItem[] = [];
+  for (const role of MARKET_ROLES) {
+    const rCount = roleJobCounts.get(role) ?? 0;
+    const rMap = roleSkillCounts.get(role) ?? new Map();
+    skillsByRole[role] = buildRoleSkillMetrics(rMap, rCount);
+    if (rCount > 0) {
+      roleBreakdown.push({
+        role,
+        count: rCount,
+        percentage: computeSkillPercentage(rCount, jobsWithSkillsCount),
+      });
+    }
+  }
+  roleBreakdown.sort((a, b) => b.count - a.count);
+
+  const topCompensatedSkills: MergedCompensatedSkill[] = [];
+  for (const entry of salaryStats.values()) {
+    if (entry.count >= 5) {
+      topCompensatedSkills.push({
+        skill: entry.canonical,
+        avg_salary: Math.round(entry.sumMid / entry.count),
+        min_salary: Math.round(entry.minObserved),
+        max_salary: Math.round(entry.maxObserved),
+        sample_count: entry.count,
+      });
+    }
+  }
+  topCompensatedSkills.sort((a, b) => b.avg_salary - a.avg_salary);
+
+  return {
+    analyzedPostingsCount,
+    jobsWithSkillsCount,
+    totalSkillMentions,
+    topSkill: allMetrics.all[0] ?? null,
+    overallAvgSalary:
+      overallSalaryCount >= 5 ? Math.round(overallSalarySum / overallSalaryCount) : null,
+    overallSalarySampleCount: overallSalaryCount,
+    roleBreakdown,
+    skillsByRole,
+    languages: allMetrics.languages,
+    clouds,
+    databases: allMetrics.databases,
+    frameworks: allMetrics.frameworks,
+    cloudAndTools: allMetrics.cloudAndTools,
     topCompensatedSkills: topCompensatedSkills.slice(0, 10),
   };
 }

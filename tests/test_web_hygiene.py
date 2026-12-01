@@ -474,5 +474,235 @@ class TestMarketHelpersBehavior(unittest.TestCase):
         self.assertEqual(result, [True, True, True, False, False, False, False, False, False])
 
 
+ANALYTICS_PAGE_FILE = WEB_SRC / "app" / "analytics" / "page.tsx"
+ANALYTICS_WORKSPACE_FILE = WEB_SRC / "components" / "AnalyticsWorkspace.tsx"
+ANALYTICS_CHARTS_FILE = WEB_SRC / "components" / "AnalyticsCharts.tsx"
+SKILL_GAP_MATCHER_FILE = WEB_SRC / "components" / "SkillGapMatcher.tsx"
+
+
+class TestAnalyticsRedesignHygiene(unittest.TestCase):
+    def test_analytics_removes_hardcoded_259_and_internal_jargon(self):
+        forbidden = (
+            "259 Thailand Tech Jobs",
+            "CONTINUOUS INGESTION METRICS",
+            "Tech Cluster Index",
+            "Live LibSQL Telemetry",
+            "Deduplication: True",
+            "Dominant Cloud Tier",
+        )
+        files = [ANALYTICS_PAGE_FILE, SKILL_GAP_MATCHER_FILE, ANALYTICS_CHARTS_FILE]
+        for path in files:
+            content = path.read_text(encoding="utf-8")
+            rel = str(path.relative_to(ROOT))
+            for phrase in forbidden:
+                self.assertNotIn(phrase, content, f"Forbidden jargon {phrase!r} remains in {rel}")
+
+    def test_analytics_page_uses_workspace_and_empty_initial_stack(self):
+        content = ANALYTICS_PAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn("AnalyticsWorkspace", content)
+        self.assertIn("calculateSkillGap([])", content)
+        self.assertNotIn('calculateSkillGap(["Python", "FastAPI"])', content)
+        self.assertIn('href="/"', content)
+
+    def test_analytics_charts_removes_pie_chart_and_supports_role_and_stack_sync(self):
+        content = ANALYTICS_CHARTS_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("PieChart", content)
+        self.assertNotIn("recharts", content)
+        self.assertIn("Cloud & Tools", content)
+        self.assertIn("onToggleSkill", content)
+        self.assertIn("roleBreakdown", content)
+
+    def test_skill_gap_excludes_zero_percent_blueprint_matches(self):
+        turso_content = TURSO_TS_FILE.read_text(encoding="utf-8")
+        self.assertRegex(
+            turso_content,
+            r"\.filter\(\s*\(?b(?:\s*:\s*[^)]+)?\)?\s*=>\s*b\.matchPercentage\s*>\s*0\s*\)",
+        )
+        matcher_content = SKILL_GAP_MATCHER_FILE.read_text(encoding="utf-8")
+        self.assertIn("onAddSkill", matcher_content)
+        self.assertRegex(
+            matcher_content,
+            r"<button[^>]*onClick=\{[^}]*onAddSkill\(",
+        )
+
+    def test_analytics_workspace_renders_skill_gap_before_demand_explorer(self):
+        self.assertTrue(
+            ANALYTICS_WORKSPACE_FILE.is_file(),
+            f"Missing workspace component: {ANALYTICS_WORKSPACE_FILE.relative_to(ROOT)}",
+        )
+        content = ANALYTICS_WORKSPACE_FILE.read_text(encoding="utf-8")
+        sg_idx = content.index("<SkillGapMatcher")
+        charts_idx = content.index("<AnalyticsCharts")
+        self.assertLess(sg_idx, charts_idx)
+
+
+class TestMarketHelpersRedesignBehavior(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        major = _node_major_version()
+        if major is None or major < 24:
+            raise unittest.SkipTest(
+                f"Node.js >= 24 required to execute TypeScript module directly (found: {major})"
+            )
+
+    def _run_market_helper(self, script_body: str) -> object:
+        helper_runner = TestMarketHelpersBehavior()
+        return helper_runner._run_market_helper(script_body)
+
+    def test_canonicalize_skill_merges_data_analytics_and_classifies_dotnet_as_framework(self):
+        result = self._run_market_helper(
+            "console.log(JSON.stringify({"
+            "da1: mh.canonicalizeSkill('Data Analysis').canonical,"
+            "da2: mh.canonicalizeSkill('Data Analytics').canonical,"
+            "dotnetCat: mh.classifySkillCategory('.NET', 'language'),"
+            "daCat: mh.classifySkillCategory('Data Analytics', 'language')"
+            "}));"
+        )
+        self.assertEqual(result["da1"], "Data Analytics")
+        self.assertEqual(result["da2"], "Data Analytics")
+        self.assertEqual(result["dotnetCat"], "framework")
+        self.assertEqual(result["daCat"], "tool")
+
+    def test_is_generic_noise_skill_filters_cloud_it_infrastructure_and_nosql(self):
+        terms = ["Cloud", "IT Infrastructure", "NoSQL", "Docker", "PostgreSQL", "Python"]
+        result = self._run_market_helper(
+            f"const terms = {json.dumps(terms)};\n"
+            "console.log(JSON.stringify(terms.map((t) => mh.isGenericNoiseSkill(t))));"
+        )
+        self.assertEqual(result, [True, True, True, False, False, False])
+
+    def test_classify_job_role_handles_english_and_thai_titles_and_skill_fallback(self):
+        cases = [
+            ("Junior Backend Engineer", None),
+            ("นักพัฒนาฟรอนต์เอนด์", None),
+            ("Full-Stack Developer", None),
+            ("Data Analyst", None),
+            ("AI Engineer", None),
+            ("DevOps Engineer", None),
+            ("Software Engineer", ["React", "Node.js"]),
+        ]
+        result = self._run_market_helper(
+            f"const cases = {json.dumps(cases)};\n"
+            "console.log(JSON.stringify(cases.map(([t, s]) => mh.classifyJobRole(t, s))));"
+        )
+        self.assertEqual(
+            result,
+            ["Backend", "Frontend", "Full-Stack", "Data", "AI/ML", "DevOps", "Full-Stack"],
+        )
+
+    def test_aggregate_market_rows_produces_consistent_denominator_role_filters_and_tools(self):
+        rows = [
+            {
+                "job_id": "sr_1",
+                "title": "Senior Python Engineer",
+                "experience_level": "Senior",
+                "skills": ["Python"],
+            },
+            {
+                "job_id": "noise_1",
+                "title": "IT Support",
+                "experience_level": "Entry",
+                "skills": ["Cloud"],
+            },
+            {
+                "job_id": "be_1",
+                "title": "Junior Backend Engineer",
+                "experience_level": "Junior",
+                "skills": ["Python", "Docker", "REST API", "Cloud"],
+            },
+            {
+                "job_id": "fe_1",
+                "title": "Junior Frontend Developer",
+                "experience_level": "Junior",
+                "skills": ["TypeScript", "React", "GitHub Actions"],
+            },
+        ]
+        result = self._run_market_helper(
+            f"const rows = {json.dumps(rows)};\n"
+            "console.log(JSON.stringify(mh.aggregateMarketRows(rows)));"
+        )
+        self.assertEqual(result["analyzedPostingsCount"], 3)
+        self.assertEqual(result["jobsWithSkillsCount"], 2)
+        self.assertEqual(result["skillsByRole"]["All"]["jobCount"], 2)
+        self.assertEqual(result["skillsByRole"]["Backend"]["jobCount"], 1)
+        cloud_tool_names = [item["name"] for item in result["cloudAndTools"]]
+        self.assertIn("REST API", cloud_tool_names)
+        self.assertIn("GitHub Actions", cloud_tool_names)
+        all_names = [item["name"] for item in result["skillsByRole"]["All"]["all"]]
+        self.assertNotIn("Cloud", all_names)
+
+    def test_aggregate_market_rows_computes_salary_min_max_avg_with_sample_floor(self):
+        rows = [
+            {
+                "job_id": f"py_{i}",
+                "title": "Junior Python Developer",
+                "experience_level": "Junior",
+                "min_salary": 30000 + i * 5000,
+                "max_salary": 40000 + i * 5000,
+                "currency": "THB",
+                "skills": ["Python"],
+            }
+            for i in range(5)
+        ] + [
+            {
+                "job_id": f"go_{i}",
+                "title": "Junior Go Developer",
+                "experience_level": "Junior",
+                "min_salary": 45000,
+                "max_salary": 55000,
+                "currency": "THB",
+                "skills": ["Go"],
+            }
+            for i in range(2)
+        ] + [
+            {
+                "job_id": "usd_1",
+                "title": "Junior Python Developer",
+                "experience_level": "Junior",
+                "min_salary": 90000,
+                "max_salary": 100000,
+                "currency": "USD",
+                "skills": ["Python"],
+            }
+        ]
+        result = self._run_market_helper(
+            f"const rows = {json.dumps(rows)};\n"
+            "console.log(JSON.stringify(mh.aggregateMarketRows(rows)));"
+        )
+        comp = {item["skill"]: item for item in result["topCompensatedSkills"]}
+        self.assertIn("Python", comp)
+        self.assertEqual(comp["Python"]["sample_count"], 5)
+        self.assertEqual(comp["Python"]["min_salary"], 30000)
+        self.assertEqual(comp["Python"]["max_salary"], 60000)
+        self.assertEqual(comp["Python"]["avg_salary"], 45000)
+        self.assertNotIn("Go", comp)
+
+    def test_merge_skill_stats_rows_filters_generic_noise_and_moves_dotnet_out_of_languages(self):
+        rows = [
+            {"skill": "Cloud", "category": "cloud", "job_count": 30},
+            {"skill": "IT Infrastructure", "category": "cloud", "job_count": 20},
+            {"skill": "NoSQL", "category": "database", "job_count": 15},
+            {"skill": ".NET", "category": "language", "job_count": 12},
+            {"skill": "Data Analysis", "category": "language", "job_count": 10},
+            {"skill": "Python", "category": "language", "job_count": 40},
+        ]
+        result = self._run_market_helper(
+            f"const rows = {json.dumps(rows)};\n"
+            "console.log(JSON.stringify(mh.mergeSkillStatsRows(rows, 100)));"
+        )
+        self.assertEqual([x["name"] for x in result["languages"]], ["Python"])
+        self.assertEqual([x["name"] for x in result["frameworks"]], [".NET"])
+        self.assertEqual([x["name"] for x in result["cloudAndTools"]], ["Data Analytics"])
+        all_returned = (
+            [x["name"] for x in result["languages"]]
+            + [x["name"] for x in result["clouds"]]
+            + [x["name"] for x in result["databases"]]
+            + [x["name"] for x in result["frameworks"]]
+            + [x["name"] for x in result["cloudAndTools"]]
+        )
+        for noise in ("Cloud", "IT Infrastructure", "NoSQL"):
+            self.assertNotIn(noise, all_returned)
+
+
 if __name__ == "__main__":
     unittest.main()
