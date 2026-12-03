@@ -3,6 +3,8 @@ import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import GlobalWebGLStage from "@/components/GlobalWebGLStage";
+import MagneticCursor from "@/components/MagneticCursor";
+import RouteTransition from "@/components/RouteTransition";
 import { getSiteUrl } from "@/lib/site-url";
 
 const geistSans = Geist({
@@ -74,8 +76,11 @@ export default function RootLayout({
     >
       <body className="min-h-screen bg-[#05070d] text-zinc-100 flex flex-col font-sans selection:bg-cyan-500/25 selection:text-cyan-200 relative overflow-x-hidden">
         <GlobalWebGLStage />
+        <MagneticCursor />
         <Navbar />
-        <div className="relative z-10 flex-1 flex flex-col">{children}</div>
+        <div className="relative z-10 flex-1 flex flex-col">
+          <RouteTransition>{children}</RouteTransition>
+        </div>
       </body>
     </html>
   );

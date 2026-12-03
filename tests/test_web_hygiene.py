@@ -1702,5 +1702,139 @@ class TestFullPageWebGLAndGlassUiHygiene(unittest.TestCase):
         )
 
 
+WEBGL_EVENTS_FILE = WEB_SRC / "lib" / "webgl-events.ts"
+MAGNETIC_CURSOR_FILE = WEB_SRC / "components" / "MagneticCursor.tsx"
+KINETIC_MARQUEE_FILE = WEB_SRC / "components" / "KineticMarquee.tsx"
+ROUTE_TRANSITION_FILE = WEB_SRC / "components" / "RouteTransition.tsx"
+SKILL_GAP_MATCHER_FILE = WEB_SRC / "components" / "SkillGapMatcher.tsx"
+
+
+class TestStudioVisualOverhaulHygiene(unittest.TestCase):
+    def test_route_moods_have_distinct_palettes_including_amber_analytics(self):
+        major = _node_major_version()
+        if major is None or major < 24:
+            raise unittest.SkipTest(
+                f"Node.js >= 24 required to execute TypeScript module directly (found: {major})"
+            )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            mts_file = tmp_path / "globe-math.mts"
+            mts_file.write_text(
+                GLOBE_MATH_FILE.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            runner = tmp_path / "run.mjs"
+            runner.write_text(
+                f"import * as globe from {json.dumps(mts_file.as_uri())};\n"
+                "const routes = ['/', '/jobs', '/analytics', '/blueprints/56'];\n"
+                "console.log(JSON.stringify(routes.map((r) => globe.getRouteMood(r))));\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["node", str(runner)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                encoding="utf-8",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            moods = json.loads(proc.stdout.strip().splitlines()[-1])
+        palettes = {
+            (tuple(m["primaryRgb"]), tuple(m["secondaryRgb"])) for m in moods
+        }
+        self.assertEqual(len(palettes), 4)
+        analytics_mood = next(m for m in moods if m["key"] == "analytics")
+        self.assertGreater(analytics_mood["secondaryRgb"][0], 0.8)
+
+    def test_three_canvas_uses_postprocessing_bloom_chromatic_repulsion_and_pulse_bus(self):
+        content = THREE_CANVAS_FILE.read_text(encoding="utf-8")
+        for needle in (
+            "EffectComposer",
+            "RenderPass",
+            "UnrealBloomPass",
+            "ShaderPass",
+            "OutputPass",
+            "JHUNT_WEBGL_PULSE_EVENT",
+            "uPulse",
+            "uChromaStrength",
+            "composer",
+        ):
+            self.assertIn(needle, content)
+        for m in re.finditer(
+            r"smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,", content
+        ):
+            self.assertLess(float(m.group(1)), float(m.group(2)), m.group(0))
+        pow_calls = re.findall(r"(?<!Math\.)\bpow\s*\(", content)
+        safe_pow_calls = re.findall(
+            r"(?<!Math\.)\bpow\s*\(\s*max\([\s\S]{0,160}?,\s*0\.0001\s*\)",
+            content,
+        )
+        self.assertEqual(len(pow_calls), len(safe_pow_calls))
+
+    def test_webgl_events_bus_is_ssr_safe_and_wired_into_ui(self):
+        self.assertTrue(
+            WEBGL_EVENTS_FILE.exists(),
+            f"Missing WebGL events module: {WEBGL_EVENTS_FILE}",
+        )
+        events = WEBGL_EVENTS_FILE.read_text(encoding="utf-8")
+        self.assertIn("dispatchWebGLPulse", events)
+        self.assertIn('typeof window === "undefined"', events)
+        for path in (
+            SPOTLIGHT_CARD_FILE,
+            BLUEPRINT_CATALOG_FILE,
+            SKILL_GAP_MATCHER_FILE,
+        ):
+            self.assertIn("dispatchWebGLPulse", path.read_text(encoding="utf-8"))
+
+    def test_spotlight_card_has_6_5_deg_tilt_iridescent_border_and_high_contrast_glow(self):
+        spotlight = SPOTLIGHT_CARD_FILE.read_text(encoding="utf-8")
+        for needle in ("6.5", "translateY(-6px)", "iridescent-border", "280px"):
+            self.assertIn(needle, spotlight)
+
+    def test_editorial_hero_marquee_bento_grid_and_no_scrim_wall(self):
+        home = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        catalog = BLUEPRINT_CATALOG_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("from-[#05070d]/85", home)
+        self.assertRegex(
+            home,
+            re.compile(r'<section[^>]*className="[^"]*\bisolate\b'),
+        )
+        section_tag = re.search(r"<section[^>]*>", home)
+        self.assertIsNotNone(section_tag)
+        self.assertNotIn("border-b", section_tag.group(0))
+        for needle in ("clamp(", "KineticMarquee", "scroll-mt-24"):
+            self.assertIn(needle, home)
+        self.assertTrue(KINETIC_MARQUEE_FILE.exists())
+        self.assertIn("lg:col-span-2", catalog)
+        self.assertIn("Featured", catalog)
+
+    def test_magnetic_cursor_route_transition_and_nav_overlap_guard(self):
+        self.assertTrue(MAGNETIC_CURSOR_FILE.exists())
+        cursor = MAGNETIC_CURSOR_FILE.read_text(encoding="utf-8")
+        for needle in ("pointer: fine", "prefers-reduced-motion", "print:hidden"):
+            self.assertIn(needle, cursor)
+
+        self.assertTrue(ROUTE_TRANSITION_FILE.exists())
+        transition = ROUTE_TRANSITION_FILE.read_text(encoding="utf-8")
+        self.assertIn("usePathname", transition)
+        self.assertIn("dispatchWebGLPulse", transition)
+
+        layout = LAYOUT_FILE.read_text(encoding="utf-8")
+        self.assertIn("MagneticCursor", layout)
+        self.assertIn("RouteTransition", layout)
+
+        navbar = NAVBAR_FILE.read_text(encoding="utf-8")
+        self.assertIn("fixed top-0", navbar)
+
+        css = GLOBALS_CSS_FILE.read_text(encoding="utf-8")
+        for needle in (
+            "marquee-scroll",
+            "hero-line-reveal",
+            "iridescent-spin",
+            "[data-custom-cursor]",
+        ):
+            self.assertIn(needle, css)
+
+
 if __name__ == "__main__":
     unittest.main()

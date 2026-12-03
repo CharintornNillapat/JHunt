@@ -43,7 +43,12 @@ export default function Navbar() {
   ];
 
   return (
-    <header className="sticky top-3 z-50 w-full px-3 sm:px-6 print:hidden">
+    <>
+      <div
+        className="fixed top-0 inset-x-0 h-20 bg-gradient-to-b from-[#05070d]/85 via-[#05070d]/35 to-transparent pointer-events-none z-40 print:hidden"
+        aria-hidden="true"
+      />
+      <header className="sticky top-3 z-50 w-full px-3 sm:px-6 print:hidden">
       <div
         className={cn(
           "max-w-6xl mx-auto h-14 px-3 sm:px-5 rounded-2xl flex items-center justify-between backdrop-blur-xl border transition-all duration-200",
@@ -114,5 +119,6 @@ export default function Navbar() {
         </div>
       </div>
     </header>
+    </>
   );
 }

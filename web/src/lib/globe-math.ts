@@ -165,46 +165,46 @@ export function getRouteMood(pathname: string | null | undefined): RouteMood {
   if (path.startsWith("/blueprints")) {
     return {
       key: "blueprint",
-      primaryRgb: [0.09, 0.36, 0.56],
-      secondaryRgb: [0.24, 0.27, 0.62],
-      globeOpacity: 0.38,
-      auroraIntensity: 0.55,
-      rayIntensity: 0.35,
-      motionScale: 0.45,
+      primaryRgb: [0.08, 0.36, 0.62],
+      secondaryRgb: [0.18, 0.24, 0.54],
+      globeOpacity: 0.36,
+      auroraIntensity: 0.5,
+      rayIntensity: 0.3,
+      motionScale: 0.42,
     };
   }
 
   if (path.startsWith("/jobs")) {
     return {
       key: "jobs",
-      primaryRgb: [0.06, 0.72, 0.58],
+      primaryRgb: [0.06, 0.78, 0.54],
       secondaryRgb: [0.13, 0.83, 0.93],
-      globeOpacity: 0.78,
-      auroraIntensity: 0.85,
-      rayIntensity: 0.65,
-      motionScale: 0.8,
+      globeOpacity: 0.82,
+      auroraIntensity: 0.88,
+      rayIntensity: 0.7,
+      motionScale: 0.82,
     };
   }
 
   if (path.startsWith("/analytics")) {
     return {
       key: "analytics",
-      primaryRgb: [0.22, 0.74, 0.97],
-      secondaryRgb: [0.51, 0.55, 0.97],
-      globeOpacity: 0.82,
-      auroraIntensity: 0.9,
-      rayIntensity: 0.72,
-      motionScale: 0.85,
+      primaryRgb: [0.39, 0.4, 0.95],
+      secondaryRgb: [0.96, 0.62, 0.04],
+      globeOpacity: 0.86,
+      auroraIntensity: 0.92,
+      rayIntensity: 0.78,
+      motionScale: 0.88,
     };
   }
 
   return {
     key: "home",
     primaryRgb: [0.13, 0.83, 0.93],
-    secondaryRgb: [0.51, 0.55, 0.97],
+    secondaryRgb: [0.55, 0.36, 0.96],
     globeOpacity: 1.0,
     auroraIntensity: 1.0,
-    rayIntensity: 0.9,
+    rayIntensity: 0.95,
     motionScale: 1.0,
   };
 }

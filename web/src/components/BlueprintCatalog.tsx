@@ -22,6 +22,7 @@ import {
   type BlueprintCategory,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { dispatchWebGLPulse } from "@/lib/webgl-events";
 import SpotlightCard from "@/components/SpotlightCard";
 
 interface BlueprintCatalogProps {
@@ -122,6 +123,19 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
     });
   }, [initialProjects, selectedCategory, searchQuery, selectedTech]);
 
+  const isDefaultAll =
+    selectedCategory === "ALL" && !searchQuery.trim() && !selectedTech;
+
+  const handleSelectCategory = (category: RoleCategory) => {
+    setSelectedCategory(category);
+    dispatchWebGLPulse({ kind: "filter-change", intensity: 0.45 });
+  };
+
+  const handleToggleTech = (tech: string, isSelected: boolean) => {
+    setSelectedTech(isSelected ? null : tech);
+    dispatchWebGLPulse({ kind: "filter-change", intensity: 0.45 });
+  };
+
   return (
     <div className="w-full space-y-6">
       {/* Blueprint Counter */}
@@ -151,7 +165,7 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
                 key={tab.id}
                 type="button"
                 aria-pressed={isActive}
-                onClick={() => setSelectedCategory(tab.id)}
+                onClick={() => handleSelectCategory(tab.id)}
                 className={cn(
                   "relative px-3 sm:px-3.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-all duration-150 active:scale-95 flex items-center gap-1.5 min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400",
                   isActive ? "text-cyan-300" : "text-zinc-400 hover:text-zinc-200"
@@ -289,6 +303,7 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
           >
             {filteredProjects.map((project, index) => {
               const techStack = parseTechStack(project.tech_stack);
+              const isFeatured = isDefaultAll && index === 0;
 
               return (
                 <motion.div
@@ -298,13 +313,21 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, scale: 0.96 }}
                   transition={{ duration: 0.2, delay: Math.min(index * 0.04, 0.3) }}
-                  className="h-full"
+                  className={isFeatured ? "h-full lg:col-span-2" : "h-full"}
                 >
-                  <SpotlightCard className="h-full p-6 flex flex-col justify-between hover:border-cyan-500/40 hover:-translate-y-0.5 transition-all duration-300">
+                  <SpotlightCard
+                    data-cursor="VIEW"
+                    className="h-full p-6 flex flex-col justify-between"
+                  >
                     <div>
                       {/* Header: Role Badge + Guide Source Badge */}
                       <div className="flex items-center justify-between gap-2 mb-3.5">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {isFeatured && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-cyan-500/20 border border-cyan-400/50 text-cyan-200">
+                              Featured
+                            </span>
+                          )}
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-medium bg-cyan-950/80 border border-cyan-800/60 text-cyan-300">
                             {project.role}
                           </span>
@@ -359,7 +382,7 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
                               type="button"
                               onClick={(e) => {
                                 e.preventDefault();
-                                setSelectedTech(isSelected ? null : tech);
+                                handleToggleTech(tech, isSelected);
                               }}
                               aria-pressed={isSelected}
                               aria-label={`Filter by ${tech}`}

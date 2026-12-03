@@ -3,6 +3,11 @@
 import { useEffect, useRef } from "react";
 import { usePathname } from "next/navigation";
 import * as THREE from "three";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
+import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import {
   BANGKOK_HUB,
   TECH_HUBS,
@@ -14,6 +19,10 @@ import {
   latLonToVector3,
   type RouteMood,
 } from "@/lib/globe-math";
+import {
+  JHUNT_WEBGL_PULSE_EVENT,
+  type WebGLPulseDetail,
+} from "@/lib/webgl-events";
 
 const GLOBE_RADIUS = 13.5;
 
@@ -34,6 +43,7 @@ const BACKDROP_FRAGMENT_SHADER = `
   uniform vec2 uMouse;
   uniform float uMouseVel;
   uniform float uScroll;
+  uniform float uPulse;
   uniform vec3 uColorA;
   uniform vec3 uColorB;
   uniform float uAuroraIntensity;
@@ -78,37 +88,37 @@ const BACKDROP_FRAGMENT_SHADER = `
     vec2 mouseShift = (uMouse - 0.5) * vec2(aspect, 1.0);
 
     float cursorDist = length(aspectUv - mouseShift);
-    float cursorInfluence = (1.0 - smoothstep(0.0, 0.75, cursorDist)) * (0.14 + uMouseVel * 0.45);
+    float cursorInfluence = (1.0 - smoothstep(0.0, 0.72, cursorDist)) * (0.20 + uMouseVel * 0.55 + uPulse * 0.30);
 
-    vec2 p = aspectUv * 1.35 + vec2(uScroll * 0.25, -uScroll * 0.18);
+    vec2 p = aspectUv * 1.28 + vec2(uScroll * 0.28, -uScroll * 0.20);
     vec2 warp1 = vec2(
-      fbm(p + vec2(uTime * 0.04, -uTime * 0.03)),
-      fbm(p + vec2(5.2 - uTime * 0.035, 1.3 + uTime * 0.025))
+      fbm(p + vec2(uTime * 0.045, -uTime * 0.032)),
+      fbm(p + vec2(5.2 - uTime * 0.038, 1.3 + uTime * 0.028))
     );
     vec2 warp2 = vec2(
-      fbm(p + 2.4 * warp1 + vec2(uTime * 0.025, 0.0) + mouseShift * cursorInfluence),
-      fbm(p + 2.4 * warp1 + vec2(2.8, -uTime * 0.02))
+      fbm(p + 2.6 * warp1 + vec2(uTime * 0.03, 0.0) + mouseShift * cursorInfluence),
+      fbm(p + 2.6 * warp1 + vec2(2.8, -uTime * 0.024))
     );
 
-    float silk = fbm(p + 1.8 * warp2);
-    float ribbon = smoothstep(0.28, 0.78, silk);
-    float crest = pow(max(smoothstep(0.45, 0.92, silk), 0.0001), 2.2);
+    float silk = fbm(p + 1.9 * warp2);
+    float ribbon = smoothstep(0.24, 0.76, silk);
+    float crest = pow(max(smoothstep(0.42, 0.90, silk), 0.0001), 2.0);
 
     float cs = cos(uRayAngle);
     float sn = sin(uRayAngle);
-    vec2 rayUv = mat2(cs, -sn, sn, cs) * (aspectUv - vec2(-0.15, 0.55) - (uMouse - 0.5) * 0.08);
-    float beamA = 0.5 + 0.5 * sin(rayUv.x * 7.5 + warp1.x * 1.8 + uTime * 0.18);
-    float beamB = 0.5 + 0.5 * sin(rayUv.x * 13.0 - warp2.y * 1.4 - uTime * 0.12);
-    float rayMask = smoothstep(0.22, 0.88, beamA * 0.65 + beamB * 0.35);
-    float rayFalloff = (1.0 - smoothstep(0.0, 1.35, abs(rayUv.y))) * smoothstep(-0.85, 0.65, -rayUv.x * 0.35 + 0.4);
-    float rays = pow(max(rayMask * rayFalloff, 0.0001), 1.6) * uRayIntensity;
+    vec2 rayUv = mat2(cs, -sn, sn, cs) * (aspectUv - vec2(-0.12, 0.52) - (uMouse - 0.5) * 0.10);
+    float beamA = 0.5 + 0.5 * sin(rayUv.x * 7.0 + warp1.x * 2.1 + uTime * 0.22);
+    float beamB = 0.5 + 0.5 * sin(rayUv.x * 12.5 - warp2.y * 1.6 - uTime * 0.14);
+    float rayMask = smoothstep(0.18, 0.85, beamA * 0.65 + beamB * 0.35);
+    float rayFalloff = (1.0 - smoothstep(0.0, 1.45, abs(rayUv.y))) * smoothstep(-0.90, 0.70, -rayUv.x * 0.32 + 0.42);
+    float rays = pow(max(rayMask * rayFalloff, 0.0001), 1.45) * uRayIntensity * (1.0 + uPulse * 0.45);
 
     vec3 baseObsidian = vec3(0.020, 0.027, 0.051);
-    vec3 silkCol = mix(uColorB * 0.24, uColorA * 0.42, ribbon);
+    vec3 silkCol = mix(uColorB * 0.34, uColorA * 0.58, ribbon);
     vec3 color = baseObsidian
-      + silkCol * (0.28 + crest * 0.65) * uAuroraIntensity * uOpacityScale
-      + mix(uColorA, vec3(0.878, 0.949, 0.996), 0.35) * rays * 0.22 * uOpacityScale
-      + uColorA * cursorInfluence * 0.14 * uOpacityScale;
+      + silkCol * (0.40 + crest * 0.82 + uPulse * 0.25) * uAuroraIntensity * uOpacityScale
+      + mix(uColorA, vec3(0.878, 0.949, 0.996), 0.38) * rays * 0.38 * uOpacityScale
+      + uColorA * cursorInfluence * 0.22 * uOpacityScale;
 
     float grain = (hash21(gl_FragCoord.xy + fract(uTime * 17.3)) - 0.5) / 255.0;
     gl_FragColor = vec4(max(color + grain, vec3(0.0)), 1.0);
@@ -118,6 +128,7 @@ const BACKDROP_FRAGMENT_SHADER = `
 const DOTS_VERTEX_SHADER = `
   attribute float aWeight;
   uniform float uPixelRatio;
+  uniform float uPulse;
   varying float vWeight;
   varying float vFrontFacing;
 
@@ -129,8 +140,8 @@ const DOTS_VERTEX_SHADER = `
 
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mvPosition;
-    float baseSize = mix(16.0, 38.0, aWeight) * mix(0.75, 1.15, vFrontFacing);
-    gl_PointSize = clamp(baseSize * uPixelRatio / max(1.0, -mvPosition.z), 1.5, 9.0);
+    float baseSize = mix(17.0, 42.0, aWeight) * mix(0.78, 1.22, vFrontFacing) * (1.0 + uPulse * 0.14);
+    gl_PointSize = clamp(baseSize * uPixelRatio / max(1.0, -mvPosition.z), 1.6, 10.0);
   }
 `;
 
@@ -150,19 +161,24 @@ const DOTS_FRAGMENT_SHADER = `
     vec3 colIce = vec3(0.878, 0.949, 0.996);
 
     vec3 baseCol = mix(uColorB, uColorA, smoothstep(0.15, 0.85, vFrontFacing));
-    vec3 finalCol = mix(baseCol, colIce, smoothstep(0.55, 1.0, vWeight) * vFrontFacing * 0.75);
+    vec3 finalCol = mix(baseCol, colIce, smoothstep(0.55, 1.0, vWeight) * vFrontFacing * 0.78);
 
-    float alpha = alphaCircle * mix(0.14, 0.92, vFrontFacing * vWeight) * uOpacityScale;
+    float alpha = alphaCircle * mix(0.16, 0.96, vFrontFacing * vWeight) * uOpacityScale;
     gl_FragColor = vec4(finalCol, alpha);
   }
 `;
 
 const ATMOSPHERE_VERTEX_SHADER = `
+  uniform float uTime;
+  uniform float uPulse;
   varying vec3 vNormalDir;
   varying vec3 vViewDir;
 
   void main() {
-    vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+    float ripple = sin(position.x * 0.28 + uTime * 1.1) * cos(position.y * 0.24 - uTime * 0.85);
+    float displace = ripple * (0.28 + uPulse * 0.45);
+    vec3 displaced = position + normal * displace;
+    vec4 mvPosition = modelViewMatrix * vec4(displaced, 1.0);
     vNormalDir = normalize(normalMatrix * normal);
     vViewDir = normalize(-mvPosition.xyz);
     gl_Position = projectionMatrix * mvPosition;
@@ -172,6 +188,7 @@ const ATMOSPHERE_VERTEX_SHADER = `
 const ATMOSPHERE_FRAGMENT_SHADER = `
   precision mediump float;
   uniform float uOpacityScale;
+  uniform float uPulse;
   uniform vec3 uColorA;
   varying vec3 vNormalDir;
   varying vec3 vViewDir;
@@ -179,9 +196,53 @@ const ATMOSPHERE_FRAGMENT_SHADER = `
   void main() {
     float fresnel = pow(max(1.0 - max(dot(normalize(vNormalDir), normalize(vViewDir)), 0.0), 0.0001), 3.0);
     vec3 glowCol = mix(uColorA, vec3(0.878, 0.949, 0.996), fresnel);
-    gl_FragColor = vec4(glowCol, fresnel * 0.34 * uOpacityScale);
+    gl_FragColor = vec4(glowCol, fresnel * (0.42 + uPulse * 0.16) * uOpacityScale);
   }
 `;
+
+const CHROMATIC_GRAIN_SHADER = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uChromaStrength: { value: 0.0018 },
+    uGrainTime: { value: 0 },
+    uGrainAmount: { value: 0.025 },
+  },
+  vertexShader: `
+    varying vec2 vUv;
+
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: `
+    precision mediump float;
+
+    uniform sampler2D tDiffuse;
+    uniform float uChromaStrength;
+    uniform float uGrainTime;
+    uniform float uGrainAmount;
+    varying vec2 vUv;
+
+    float randGrain(vec2 co) {
+      return fract(sin(dot(co.xy, vec2(12.9898, 78.233))) * 43758.5453);
+    }
+
+    void main() {
+      vec2 dir = vUv - vec2(0.5);
+      float dist = length(dir);
+      vec2 offset = dir * uChromaStrength * dist;
+
+      float r = texture2D(tDiffuse, clamp(vUv + offset, 0.0, 1.0)).r;
+      float g = texture2D(tDiffuse, vUv).g;
+      float b = texture2D(tDiffuse, clamp(vUv - offset, 0.0, 1.0)).b;
+      vec3 col = vec3(r, g, b);
+
+      float grain = (randGrain(gl_FragCoord.xy + fract(uGrainTime * 19.7)) - 0.5) * uGrainAmount;
+      gl_FragColor = vec4(clamp(col + grain, 0.0, 1.0), 1.0);
+    }
+  `,
+};
 
 interface ArcPacket {
   curve: THREE.QuadraticBezierCurve3;
@@ -254,12 +315,13 @@ export default function ThreeCanvas() {
       uMouse: { value: new THREE.Vector2(0.5, 0.5) },
       uMouseVel: { value: 0 },
       uScroll: { value: getScrollProgress() },
+      uPulse: { value: 0 },
       uColorA: { value: new THREE.Color(...startMood.primaryRgb) },
       uColorB: { value: new THREE.Color(...startMood.secondaryRgb) },
       uAuroraIntensity: { value: startMood.auroraIntensity },
       uRayIntensity: { value: startMood.rayIntensity },
       uRayAngle: { value: initialRig.rayAngle },
-      uOpacityScale: { value: currentIsMobile ? 0.85 : 1.0 },
+      uOpacityScale: { value: currentIsMobile ? 0.88 : 1.0 },
     };
 
     const backdropGeometry = new THREE.PlaneGeometry(2, 2);
@@ -292,16 +354,19 @@ export default function ThreeCanvas() {
 
     const dotsUniforms = {
       uPixelRatio: { value: pixelRatio },
+      uPulse: { value: 0 },
       uOpacityScale: {
-        value: startMood.globeOpacity * (currentIsMobile ? 0.58 : 1.0),
+        value: startMood.globeOpacity * (currentIsMobile ? 0.6 : 1.0),
       },
       uColorA: { value: new THREE.Color(...startMood.primaryRgb) },
       uColorB: { value: new THREE.Color(...startMood.secondaryRgb) },
     };
 
     const atmoUniforms = {
+      uTime: { value: 0 },
+      uPulse: { value: 0 },
       uOpacityScale: {
-        value: startMood.globeOpacity * (currentIsMobile ? 0.58 : 1.0),
+        value: startMood.globeOpacity * (currentIsMobile ? 0.6 : 1.0),
       },
       uColorA: { value: new THREE.Color(...startMood.primaryRgb) },
     };
@@ -324,7 +389,7 @@ export default function ThreeCanvas() {
     const dotsPoints = new THREE.Points(dotsGeometry, dotsMaterial);
     spinGroup.add(dotsPoints);
 
-    // 2. Igloo.inc Crystalline Fresnel Atmosphere Shell
+    // 2. Living Vertex-Displaced Fresnel Atmosphere Shell
     const atmoGeometry = new THREE.SphereGeometry(GLOBE_RADIUS * 1.12, 48, 48);
     const atmoMaterial = new THREE.ShaderMaterial({
       uniforms: atmoUniforms,
@@ -344,7 +409,7 @@ export default function ThreeCanvas() {
     const wireframeMaterial = new THREE.LineBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.06 * startMood.globeOpacity,
+      opacity: 0.07 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -352,11 +417,11 @@ export default function ThreeCanvas() {
     spinGroup.add(geodesicShell);
 
     // 4. Architectural Orbit Rings
-    const innerRingGeometry = new THREE.TorusGeometry(GLOBE_RADIUS * 1.24, 0.035, 8, 96);
+    const innerRingGeometry = new THREE.TorusGeometry(GLOBE_RADIUS * 1.24, 0.04, 8, 96);
     const innerRingMaterial = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.12 * startMood.globeOpacity,
+      opacity: 0.16 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -364,11 +429,11 @@ export default function ThreeCanvas() {
     innerOrbitRing.rotation.set(Math.PI * 0.38, Math.PI * 0.14, 0);
     globeGroup.add(innerOrbitRing);
 
-    const outerRingGeometry = new THREE.TorusGeometry(GLOBE_RADIUS * 1.36, 0.025, 8, 96);
+    const outerRingGeometry = new THREE.TorusGeometry(GLOBE_RADIUS * 1.36, 0.028, 8, 96);
     const outerRingMaterial = new THREE.MeshBasicMaterial({
       color: 0x818cf8,
       transparent: true,
-      opacity: 0.12 * startMood.globeOpacity,
+      opacity: 0.15 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -380,21 +445,21 @@ export default function ThreeCanvas() {
     const bkkPos = latLonToVector3(BANGKOK_HUB.lat, BANGKOK_HUB.lon, GLOBE_RADIUS * 1.008);
     const bkkVec = new THREE.Vector3(bkkPos.x, bkkPos.y, bkkPos.z);
 
-    const beaconGeometry = new THREE.SphereGeometry(0.28, 16, 16);
+    const beaconGeometry = new THREE.SphereGeometry(0.32, 16, 16);
     const beaconMaterial = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       transparent: true,
-      opacity: 0.95 * startMood.globeOpacity,
+      opacity: 0.98 * startMood.globeOpacity,
     });
     const beaconMesh = new THREE.Mesh(beaconGeometry, beaconMaterial);
     beaconMesh.position.copy(bkkVec);
     spinGroup.add(beaconMesh);
 
-    const pulseGeometry = new THREE.RingGeometry(0.32, 0.44, 32);
+    const pulseGeometry = new THREE.RingGeometry(0.34, 0.48, 32);
     const pulseMaterial = new THREE.MeshBasicMaterial({
       color: 0x22d3ee,
       transparent: true,
-      opacity: 0.85 * startMood.globeOpacity,
+      opacity: 0.9 * startMood.globeOpacity,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -407,17 +472,17 @@ export default function ThreeCanvas() {
     );
     spinGroup.add(pulseRing);
 
-    const sharedHubDotGeom = new THREE.SphereGeometry(0.16, 10, 10);
+    const sharedHubDotGeom = new THREE.SphereGeometry(0.18, 10, 10);
     const sharedHubDotMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.85 * startMood.globeOpacity,
+      opacity: 0.88 * startMood.globeOpacity,
     });
-    const sharedPacketGeom = new THREE.SphereGeometry(0.14, 10, 10);
+    const sharedPacketGeom = new THREE.SphereGeometry(0.16, 10, 10);
     const sharedPacketMat = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       transparent: true,
-      opacity: 0.95 * startMood.globeOpacity,
+      opacity: 0.98 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -438,7 +503,7 @@ export default function ThreeCanvas() {
       const arcMaterial = new THREE.LineBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.28 * startMood.globeOpacity,
+        opacity: 0.32 * startMood.globeOpacity,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
@@ -463,45 +528,97 @@ export default function ThreeCanvas() {
       });
     });
 
-    // 6. Ambient Ice/Data Dust Motes (deterministic distribution)
-    const moteCount = currentIsMobile ? 50 : 120;
+    // 6. Interactive Mouse-Repelling Particle Swarm (160 desktop / 60 mobile)
+    const moteCount = currentIsMobile ? 60 : 160;
+    const moteBasePositions = new Float32Array(moteCount * 3);
     const motePositions = new Float32Array(moteCount * 3);
+    const moteVelocities = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
       const t = (i + 0.5) / moteCount;
       const angle = i * 2.399963229728653;
-      const radial = 18 + (i % 13) * 1.45;
+      const radial = 10 + (i % 19) * 1.35;
       const i3 = i * 3;
-      motePositions[i3] = Math.cos(angle) * radial;
-      motePositions[i3 + 1] = (t * 2 - 1) * 18;
-      motePositions[i3 + 2] = Math.sin(angle) * radial - 4;
+      const px = Math.cos(angle) * radial;
+      const py = (t * 2 - 1) * 16;
+      const pz = Math.sin(angle) * radial * 0.55 - 2;
+      moteBasePositions[i3] = px;
+      moteBasePositions[i3 + 1] = py;
+      moteBasePositions[i3 + 2] = pz;
+      motePositions[i3] = px;
+      motePositions[i3 + 1] = py;
+      motePositions[i3 + 2] = pz;
     }
     const motesGeometry = new THREE.BufferGeometry();
     motesGeometry.setAttribute("position", new THREE.BufferAttribute(motePositions, 3));
     const motesMaterial = new THREE.PointsMaterial({
       color: 0xbae6fd,
-      size: 0.22,
+      size: 0.26,
       transparent: true,
-      opacity: 0.35 * startMood.globeOpacity,
+      opacity: 0.42 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const motesPoints = new THREE.Points(motesGeometry, motesMaterial);
     scene.add(motesPoints);
 
-    const applyOpacityToSecondaryLayers = (globeOpacity: number, mobile: boolean) => {
-      const mobileScale = mobile ? 0.58 : 1.0;
+    // 7. Post-Processing Pipeline (EffectComposer + UnrealBloom + Chromatic/Grain + OutputPass)
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    let chromaPass: ShaderPass | null = null;
+    let outputPass: OutputPass | null = null;
+
+    try {
+      composer = new EffectComposer(renderer);
+      composer.setPixelRatio(pixelRatio);
+      composer.setSize(width, height);
+      const renderPass = new RenderPass(scene, camera);
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        0.42,
+        0.55,
+        0.68
+      );
+      chromaPass = new ShaderPass(CHROMATIC_GRAIN_SHADER);
+      outputPass = new OutputPass();
+
+      composer.addPass(renderPass);
+      composer.addPass(bloomPass);
+      composer.addPass(chromaPass);
+      composer.addPass(outputPass);
+    } catch {
+      composer = null;
+      bloomPass = null;
+      chromaPass = null;
+      outputPass = null;
+    }
+
+    const renderScene = () => {
+      if (composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+    };
+
+    const applyOpacityToSecondaryLayers = (
+      globeOpacity: number,
+      mobile: boolean,
+      constellationBoost = 0
+    ) => {
+      const mobileScale = mobile ? 0.6 : 1.0;
       dotsUniforms.uOpacityScale.value = globeOpacity * mobileScale;
       atmoUniforms.uOpacityScale.value = globeOpacity * mobileScale;
-      backdropUniforms.uOpacityScale.value = mobile ? 0.85 : 1.0;
-      wireframeMaterial.opacity = 0.06 * globeOpacity;
-      innerRingMaterial.opacity = 0.12 * globeOpacity;
-      outerRingMaterial.opacity = 0.12 * globeOpacity;
-      beaconMaterial.opacity = 0.95 * globeOpacity;
-      sharedHubDotMat.opacity = 0.85 * globeOpacity;
-      sharedPacketMat.opacity = 0.95 * globeOpacity;
-      motesMaterial.opacity = 0.35 * globeOpacity;
+      backdropUniforms.uOpacityScale.value = mobile ? 0.88 : 1.0;
+      wireframeMaterial.opacity = 0.07 * globeOpacity;
+      innerRingMaterial.opacity = 0.16 * globeOpacity;
+      outerRingMaterial.opacity = 0.15 * globeOpacity;
+      beaconMaterial.opacity = 0.98 * globeOpacity;
+      sharedHubDotMat.opacity = 0.88 * globeOpacity;
+      sharedPacketMat.opacity = 0.98 * globeOpacity;
+      motesMaterial.opacity = Math.min(0.85, (0.42 + constellationBoost * 0.25) * globeOpacity);
+      motesMaterial.size = 0.26 + constellationBoost * 0.12;
       for (const mat of arcMaterials) {
-        mat.opacity = 0.28 * globeOpacity;
+        mat.opacity = 0.32 * globeOpacity;
       }
     };
 
@@ -523,6 +640,10 @@ export default function ThreeCanvas() {
         }
       });
 
+      bloomPass?.dispose();
+      chromaPass?.dispose();
+      outputPass?.dispose();
+      composer?.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       if (container.contains(renderer.domElement)) {
@@ -545,8 +666,8 @@ export default function ThreeCanvas() {
       dotsUniforms.uColorB.value.setRGB(...mood.secondaryRgb);
       atmoUniforms.uColorA.value.setRGB(...mood.primaryRgb);
 
-      applyOpacityToSecondaryLayers(mood.globeOpacity, currentIsMobile);
-      pulseMaterial.opacity = 0.75 * mood.globeOpacity;
+      applyOpacityToSecondaryLayers(mood.globeOpacity, currentIsMobile, 0);
+      pulseMaterial.opacity = 0.78 * mood.globeOpacity;
 
       camera.position.set(0, rig.cameraY, rig.cameraZ);
       globeGroup.position.set(rig.globeX, rig.globeY, rig.globeZ);
@@ -557,7 +678,7 @@ export default function ThreeCanvas() {
         0
       );
 
-      renderer.render(scene, camera);
+      renderScene();
     };
 
     // Static composed frame for prefers-reduced-motion: reduce
@@ -567,7 +688,7 @@ export default function ThreeCanvas() {
       return disposeResources;
     }
 
-    // 7. Heavy Damped Mouse Lerp, Scroll Rig, ResizeObserver & Dual Pause
+    // 8. Heavy Damped Mouse Lerp, Repulsion, Pulse Bus, Scroll Rig & Dual Pause
     let targetOffsetX = 0;
     let targetOffsetY = 0;
     let currentOffsetX = 0;
@@ -582,6 +703,10 @@ export default function ThreeCanvas() {
     let prevMouseUvY = 0.5;
     let targetMouseVel = 0;
     let currentMouseVel = 0;
+    let targetPulse = 0;
+    let currentPulse = 0;
+    let targetConstellationAccent = 0;
+    let currentConstellationAccent = 0;
 
     let targetScroll = getScrollProgress();
     let currentScroll = targetScroll;
@@ -598,8 +723,8 @@ export default function ThreeCanvas() {
       const vh = Math.max(window.innerHeight, 1);
       const normX = (e.clientX / vw) * 2 - 1;
       const normY = (e.clientY / vh) * 2 - 1;
-      targetOffsetY = normX * 0.24;
-      targetOffsetX = normY * 0.14;
+      targetOffsetY = normX * 0.26;
+      targetOffsetX = normY * 0.16;
 
       const uvX = Math.max(0, Math.min(1, e.clientX / vw));
       const uvY = Math.max(0, Math.min(1, 1 - e.clientY / vh));
@@ -608,7 +733,7 @@ export default function ThreeCanvas() {
       prevMouseUvY = uvY;
       targetMouseUvX = uvX;
       targetMouseUvY = uvY;
-      targetMouseVel = Math.min(1.0, targetMouseVel + delta * 5.0);
+      targetMouseVel = Math.min(1.0, targetMouseVel + delta * 5.2);
     };
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
 
@@ -616,6 +741,20 @@ export default function ThreeCanvas() {
       targetScroll = getScrollProgress();
     };
     window.addEventListener("scroll", handleScroll, { passive: true });
+
+    const handleWebGLPulse = (event: Event) => {
+      const customEvent = event as CustomEvent<WebGLPulseDetail>;
+      const detail = customEvent.detail;
+      if (!detail) return;
+      targetPulse = Math.min(1.0, Math.max(targetPulse, detail.intensity || 0.45));
+      if (detail.kind === "skill-change") {
+        targetConstellationAccent =
+          typeof detail.count === "number"
+            ? Math.min(1.0, detail.count * 0.14)
+            : 0.4;
+      }
+    };
+    window.addEventListener(JHUNT_WEBGL_PULSE_EVENT, handleWebGLPulse);
 
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
@@ -625,6 +764,7 @@ export default function ThreeCanvas() {
           camera.aspect = newW / newH;
           camera.updateProjectionMatrix();
           renderer.setSize(newW, newH);
+          composer?.setSize(newW, newH);
           backdropUniforms.uResolution.value.set(newW * pixelRatio, newH * pixelRatio);
         }
       }
@@ -663,8 +803,14 @@ export default function ThreeCanvas() {
       currentRayIntensity += (mood.rayIntensity - currentRayIntensity) * 0.05;
       currentMotionScale += (mood.motionScale - currentMotionScale) * 0.05;
 
-      elapsedSeconds += dt * currentMotionScale;
-      shaderSeconds += dt * (0.65 + 0.35 * currentMotionScale);
+      // Damped pulse + skill accent
+      currentPulse += (targetPulse - currentPulse) * 0.14;
+      targetPulse *= 0.92;
+      currentConstellationAccent +=
+        (targetConstellationAccent - currentConstellationAccent) * 0.08;
+
+      elapsedSeconds += dt * (currentMotionScale + currentPulse * 0.35);
+      shaderSeconds += dt * (0.68 + 0.35 * currentMotionScale + currentPulse * 0.2);
 
       // Heavy damped mouse + scroll lerp
       currentOffsetX += (targetOffsetX - currentOffsetX) * 0.045;
@@ -685,37 +831,94 @@ export default function ThreeCanvas() {
       const nextScale = globeGroup.scale.x + (rig.globeScale - globeGroup.scale.x) * 0.06;
       globeGroup.scale.setScalar(nextScale);
 
-      baseDriftY += 0.0012 * currentMotionScale;
+      baseDriftY += 0.0012 * (currentMotionScale + currentPulse * 0.6);
       spinGroup.rotation.x = initialRotation.rotX + rig.extraRotX + currentOffsetX;
       spinGroup.rotation.y =
         initialRotation.rotY + rig.extraRotY + currentOffsetY + baseDriftY;
 
       innerOrbitRing.rotation.z += 0.0008 * currentMotionScale;
       outerOrbitRing.rotation.z -= 0.0006 * currentMotionScale;
-      motesPoints.rotation.y -= 0.0003 * currentMotionScale;
+
+      // Update mouse-repelling particle swarm in world space
+      const worldSpanY = 2 * Math.tan(THREE.MathUtils.degToRad(21)) * camera.position.z;
+      const worldSpanX = worldSpanY * camera.aspect;
+      const cursorWorldX = (currentMouseUvX - 0.5) * worldSpanX;
+      const cursorWorldY = camera.position.y + (currentMouseUvY - 0.5) * worldSpanY;
+      const repelRadius = 8.5;
+      const repelForce = 0.22 + currentMouseVel * 0.65 + currentPulse * 0.3;
+
+      for (let i = 0; i < moteCount; i++) {
+        const i3 = i * 3;
+        const bx = moteBasePositions[i3] + Math.sin(elapsedSeconds * 0.35 + i) * 0.65;
+        const by = moteBasePositions[i3 + 1] + Math.cos(elapsedSeconds * 0.28 + i * 0.7) * 0.65;
+        const bz = moteBasePositions[i3 + 2];
+
+        const dx = motePositions[i3] - cursorWorldX;
+        const dy = motePositions[i3 + 1] - cursorWorldY;
+        const dist = Math.hypot(dx, dy);
+
+        if (dist < repelRadius && dist > 0.001) {
+          const strength = (1 - dist / repelRadius) * repelForce;
+          const nx = dx / dist;
+          const ny = dy / dist;
+          moteVelocities[i3] += (nx - ny * 0.35) * strength;
+          moteVelocities[i3 + 1] += (ny + nx * 0.35) * strength;
+        }
+
+        moteVelocities[i3] += (bx - motePositions[i3]) * 0.025;
+        moteVelocities[i3 + 1] += (by - motePositions[i3 + 1]) * 0.025;
+        moteVelocities[i3 + 2] += (bz - motePositions[i3 + 2]) * 0.025;
+
+        moteVelocities[i3] *= 0.88;
+        moteVelocities[i3 + 1] *= 0.88;
+        moteVelocities[i3 + 2] *= 0.88;
+
+        motePositions[i3] += moteVelocities[i3];
+        motePositions[i3 + 1] += moteVelocities[i3 + 1];
+        motePositions[i3 + 2] += moteVelocities[i3 + 2];
+      }
+      motesGeometry.attributes.position.needsUpdate = true;
 
       backdropUniforms.uTime.value = shaderSeconds;
       backdropUniforms.uMouse.value.set(currentMouseUvX, currentMouseUvY);
       backdropUniforms.uMouseVel.value = currentMouseVel;
       backdropUniforms.uScroll.value = currentScroll;
+      backdropUniforms.uPulse.value = currentPulse;
       backdropUniforms.uAuroraIntensity.value = currentAurora;
       backdropUniforms.uRayIntensity.value = currentRayIntensity;
       backdropUniforms.uRayAngle.value =
-        rig.rayAngle + (currentMouseUvX - 0.5) * 0.16;
+        rig.rayAngle + (currentMouseUvX - 0.5) * 0.18;
 
-      applyOpacityToSecondaryLayers(currentGlobeOpacity, currentIsMobile);
+      dotsUniforms.uPulse.value = currentPulse;
+      atmoUniforms.uTime.value = elapsedSeconds;
+      atmoUniforms.uPulse.value = currentPulse;
+
+      if (bloomPass) {
+        bloomPass.strength = 0.42 + currentPulse * 0.32 + currentConstellationAccent * 0.14;
+      }
+      if (chromaPass) {
+        chromaPass.uniforms.uChromaStrength.value =
+          0.0018 + currentMouseVel * 0.0028 + currentPulse * 0.0032;
+        chromaPass.uniforms.uGrainTime.value = shaderSeconds;
+      }
+
+      applyOpacityToSecondaryLayers(
+        currentGlobeOpacity,
+        currentIsMobile,
+        currentConstellationAccent
+      );
 
       const pulsePhase = (elapsedSeconds * 0.55) % 1;
       const pulseScale = 1.0 + pulsePhase * 2.4;
       pulseRing.scale.set(pulseScale, pulseScale, 1);
-      pulseMaterial.opacity = (1 - pulsePhase) * 0.75 * currentGlobeOpacity;
+      pulseMaterial.opacity = (1 - pulsePhase) * 0.8 * currentGlobeOpacity;
 
       for (const packet of arcPackets) {
         const t = (elapsedSeconds * packet.speed + packet.phase) % 1;
         packet.mesh.position.copy(packet.curve.getPoint(t));
       }
 
-      renderer.render(scene, camera);
+      renderScene();
     };
 
     const syncPlayback = () => {
@@ -753,6 +956,7 @@ export default function ThreeCanvas() {
       }
       window.removeEventListener("mousemove", handleMouseMove);
       window.removeEventListener("scroll", handleScroll);
+      window.removeEventListener(JHUNT_WEBGL_PULSE_EVENT, handleWebGLPulse);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       intersectionObserver.disconnect();
       resizeObserver.disconnect();

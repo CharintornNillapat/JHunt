@@ -2,6 +2,7 @@
 
 import React, { useRef, useState, useCallback } from "react";
 import { cn } from "@/lib/utils";
+import { dispatchWebGLPulse } from "@/lib/webgl-events";
 
 interface SpotlightCardProps extends React.HTMLAttributes<HTMLDivElement> {
   children: React.ReactNode;
@@ -12,10 +13,11 @@ interface SpotlightCardProps extends React.HTMLAttributes<HTMLDivElement> {
 export default function SpotlightCard({
   children,
   className,
-  spotlightColor = "rgba(6, 182, 212, 0.14)",
+  spotlightColor = "rgba(34, 211, 238, 0.28)",
   ...props
 }: SpotlightCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
+  const lastPulseTimeRef = useRef<number>(0);
   const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [tilt, setTilt] = useState<{ rx: number; ry: number }>({ rx: 0, ry: 0 });
   const [isHovered, setIsHovered] = useState(false);
@@ -35,14 +37,19 @@ export default function SpotlightCard({
     const normX = (x / rect.width) * 2 - 1;
     const normY = (y / rect.height) * 2 - 1;
     setTilt({
-      rx: Number((-normY * 2.5).toFixed(2)),
-      ry: Number((normX * 2.5).toFixed(2)),
+      rx: Number((-normY * 6.5).toFixed(2)),
+      ry: Number((normX * 6.5).toFixed(2)),
     });
   }, []);
 
   const handlePointerEnter = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse") {
-      setIsHovered(true);
+    if (e.pointerType !== "mouse") return;
+    setIsHovered(true);
+
+    const now = performance.now();
+    if (now - lastPulseTimeRef.current > 200) {
+      lastPulseTimeRef.current = now;
+      dispatchWebGLPulse({ kind: "card-hover", intensity: 0.4 });
     }
   }, []);
 
@@ -60,13 +67,13 @@ export default function SpotlightCard({
       style={
         isHovered
           ? {
-              transform: `perspective(900px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateY(-2px)`,
+              transform: `perspective(800px) rotateX(${tilt.rx}deg) rotateY(${tilt.ry}deg) translateY(-6px)`,
             }
           : undefined
       }
       className={cn(
         "relative rounded-xl border border-white/[0.10] bg-[#0a0c12]/62 backdrop-blur-xl shadow-lg shadow-black/25 overflow-hidden transition-all duration-200 ease-out group",
-        "hover:border-white/[0.16] hover:shadow-xl hover:shadow-cyan-950/25 active:translate-y-0",
+        "hover:border-cyan-400/30 hover:shadow-2xl hover:shadow-cyan-950/35 active:translate-y-0",
         "motion-reduce:transform-none motion-reduce:transition-none",
         className
       )}
@@ -74,7 +81,7 @@ export default function SpotlightCard({
     >
       {/* Top Specular Glass Highlight */}
       <div
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.16] to-transparent z-10"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/[0.20] to-transparent z-10"
         aria-hidden="true"
       />
       {/* Radial Spotlight Glow */}
@@ -82,16 +89,15 @@ export default function SpotlightCard({
         className="pointer-events-none absolute -inset-px transition-opacity duration-300 z-0"
         style={{
           opacity: isHovered ? 1 : 0,
-          background: `radial-gradient(160px circle at ${mousePos.x}px ${mousePos.y}px, ${spotlightColor}, transparent 80%), radial-gradient(420px circle at ${mousePos.x}px ${mousePos.y}px, rgba(6, 182, 212, 0.05), transparent 80%)`,
+          background: `radial-gradient(280px circle at ${mousePos.x}px ${mousePos.y}px, ${spotlightColor}, transparent 75%), radial-gradient(360px circle at ${mousePos.x}px ${mousePos.y}px, rgba(99, 102, 241, 0.14), transparent 80%)`,
         }}
         aria-hidden="true"
       />
-      {/* Subtle border sheen */}
+      {/* Animated Iridescent Conic Border Sheen */}
       <div
-        className="pointer-events-none absolute inset-0 rounded-xl transition-opacity duration-300 z-0"
+        className="pointer-events-none absolute inset-0 rounded-xl iridescent-border transition-opacity duration-300 z-0 motion-reduce:animate-none"
         style={{
-          opacity: isHovered ? 0.85 : 0,
-          boxShadow: "inset 0 0 0 1px rgba(255, 255, 255, 0.14)",
+          opacity: isHovered ? 0.95 : 0,
         }}
         aria-hidden="true"
       />

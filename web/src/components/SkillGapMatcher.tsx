@@ -20,6 +20,7 @@ import {
 import SpotlightCard from "./SpotlightCard";
 import type { SkillGapResponse } from "@/lib/skill-gap-types";
 import { canonicalizeSkill, sanitizeExternalUrl } from "@/lib/market-helpers";
+import { dispatchWebGLPulse } from "@/lib/webgl-events";
 import { cn } from "@/lib/utils";
 
 interface SkillGapMatcherProps {
@@ -147,6 +148,7 @@ export default function SkillGapMatcher({
   );
   const prevCoverageRef = useRef<number>(initialData?.coverageRate ?? 0);
   const deltaTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hasMountedSkillPulseRef = useRef<boolean>(false);
   const [delta, setDelta] = useState<number | null>(null);
 
   const popularSkills =
@@ -230,6 +232,18 @@ export default function SkillGapMatcher({
       isCancelled = true;
       controller.abort();
     };
+  }, [selectedSkills]);
+
+  useEffect(() => {
+    if (!hasMountedSkillPulseRef.current) {
+      hasMountedSkillPulseRef.current = true;
+      return;
+    }
+    dispatchWebGLPulse({
+      kind: "skill-change",
+      intensity: Math.min(1, 0.35 + selectedSkills.length * 0.12),
+      count: selectedSkills.length,
+    });
   }, [selectedSkills]);
 
   useEffect(() => {
