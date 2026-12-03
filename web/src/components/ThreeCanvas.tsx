@@ -268,14 +268,16 @@ export default function ThreeCanvas() {
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     let currentIsMobile = width < 768;
-    const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
+    const computePixelRatio = (mobile: boolean) =>
+      mobile ? 1 : Math.min(window.devicePixelRatio || 1, 1.25);
+    let pixelRatio = computePixelRatio(currentIsMobile);
 
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
         alpha: true,
-        antialias: true,
-        powerPreference: "low-power",
+        antialias: false,
+        powerPreference: "default",
       });
     } catch {
       return;
@@ -565,11 +567,13 @@ export default function ThreeCanvas() {
 
     try {
       composer = new EffectComposer(renderer);
-      composer.setPixelRatio(pixelRatio);
+      composer.setPixelRatio(1);
       composer.setSize(width, height);
       const renderPass = new RenderPass(scene, camera);
+      const bloomWidth = Math.max(1, Math.floor(width / 2));
+      const bloomHeight = Math.max(1, Math.floor(height / 2));
       bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
+        new THREE.Vector2(bloomWidth, bloomHeight),
         0.36,
         0.48,
         0.78
@@ -602,13 +606,14 @@ export default function ThreeCanvas() {
       constellationBoost = 0
     ) => {
       const mobileScale = mobile ? 0.6 : 1.0;
+      const beaconMobileScale = mobile ? 0.85 : 1.0;
       dotsUniforms.uOpacityScale.value = globeOpacity * mobileScale;
       atmoUniforms.uOpacityScale.value = globeOpacity * mobileScale;
       backdropUniforms.uOpacityScale.value = mobile ? 0.88 : 1.0;
       wireframeMaterial.opacity = 0.07 * globeOpacity;
       innerRingMaterial.opacity = 0.16 * globeOpacity;
       outerRingMaterial.opacity = 0.15 * globeOpacity;
-      beaconMaterial.opacity = 0.98 * globeOpacity;
+      beaconMaterial.opacity = 0.98 * globeOpacity * beaconMobileScale;
       sharedHubDotMat.opacity = 0.88 * globeOpacity;
       sharedPacketMat.opacity = 0.98 * globeOpacity;
       motesMaterial.opacity = Math.min(0.85, (0.42 + constellationBoost * 0.25) * globeOpacity);
@@ -663,7 +668,7 @@ export default function ThreeCanvas() {
       atmoUniforms.uColorA.value.setRGB(...mood.primaryRgb);
 
       applyOpacityToSecondaryLayers(mood.globeOpacity, currentIsMobile, 0);
-      pulseMaterial.opacity = 0.78 * mood.globeOpacity;
+      pulseMaterial.opacity = 0.78 * mood.globeOpacity * (currentIsMobile ? 0.85 : 1.0);
 
       camera.position.set(0, rig.cameraY, rig.cameraZ);
       globeGroup.position.set(rig.globeX, rig.globeY, rig.globeZ);
@@ -757,10 +762,18 @@ export default function ThreeCanvas() {
         const { width: newW, height: newH } = entry.contentRect;
         if (newW > 0 && newH > 0) {
           currentIsMobile = newW < 768;
+          pixelRatio = computePixelRatio(currentIsMobile);
           camera.aspect = newW / newH;
           camera.updateProjectionMatrix();
+          renderer.setPixelRatio(pixelRatio);
           renderer.setSize(newW, newH);
+          dotsUniforms.uPixelRatio.value = pixelRatio;
+          composer?.setPixelRatio(1);
           composer?.setSize(newW, newH);
+          bloomPass?.setSize(
+            Math.max(1, Math.floor(newW / 2)),
+            Math.max(1, Math.floor(newH / 2))
+          );
           backdropUniforms.uResolution.value.set(newW * pixelRatio, newH * pixelRatio);
         }
       }
@@ -773,6 +786,7 @@ export default function ThreeCanvas() {
     let elapsedSeconds = 0;
     let shaderSeconds = 0;
     let lastTimestamp = performance.now();
+    const tmpPacketPos = new THREE.Vector3();
 
     const animate = (now: number) => {
       if (!isIntersecting || !isTabVisible) {
@@ -907,11 +921,13 @@ export default function ThreeCanvas() {
       const pulsePhase = (elapsedSeconds * 0.55) % 1;
       const pulseScale = 1.0 + pulsePhase * 2.4;
       pulseRing.scale.set(pulseScale, pulseScale, 1);
-      pulseMaterial.opacity = (1 - pulsePhase) * 0.8 * currentGlobeOpacity;
+      pulseMaterial.opacity =
+        (1 - pulsePhase) * 0.8 * currentGlobeOpacity * (currentIsMobile ? 0.85 : 1.0);
 
       for (const packet of arcPackets) {
         const t = (elapsedSeconds * packet.speed + packet.phase) % 1;
-        packet.mesh.position.copy(packet.curve.getPoint(t));
+        packet.curve.getPoint(t, tmpPacketPos);
+        packet.mesh.position.copy(tmpPacketPos);
       }
 
       renderScene();

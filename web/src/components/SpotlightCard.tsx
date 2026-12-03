@@ -72,7 +72,7 @@ export default function SpotlightCard({
           : undefined
       }
       className={cn(
-        "relative rounded-xl border border-white/[0.10] bg-[#0a0c12]/62 backdrop-blur-xl shadow-lg shadow-black/25 overflow-hidden transition-all duration-200 ease-out group",
+        "relative rounded-xl border border-white/[0.11] bg-[#0a0e18]/82 shadow-lg shadow-black/25 overflow-hidden transition-[transform,border-color,box-shadow] duration-200 ease-out group",
         "hover:border-cyan-400/30 hover:shadow-2xl hover:shadow-cyan-950/35 active:translate-y-0",
         "motion-reduce:transform-none motion-reduce:transition-none",
         className

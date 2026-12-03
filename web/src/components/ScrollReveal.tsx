@@ -49,9 +49,11 @@ export default function ScrollReveal({
       ref={ref}
       style={delayMs > 0 ? { transitionDelay: `${delayMs}ms` } : undefined}
       className={cn(
-        "transition-all duration-500 ease-out will-change-[opacity,transform]",
+        "transition-[opacity,transform] duration-500 ease-out",
         "motion-reduce:opacity-100 motion-reduce:translate-y-0 motion-reduce:transition-none",
-        isVisible ? "opacity-100 translate-y-0" : "opacity-0 translate-y-3.5",
+        isVisible
+          ? "opacity-100 translate-y-0"
+          : "opacity-0 translate-y-3.5 will-change-[opacity,transform]",
         className
       )}
     >

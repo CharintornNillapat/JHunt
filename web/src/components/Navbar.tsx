@@ -45,13 +45,13 @@ export default function Navbar() {
   return (
     <>
       <div
-        className="fixed top-0 inset-x-0 h-24 bg-gradient-to-b from-[#05070d]/95 via-[#05070d]/65 to-transparent backdrop-blur-[2px] pointer-events-none z-40 print:hidden"
+        className="fixed top-0 inset-x-0 h-24 bg-gradient-to-b from-[#05070d]/95 via-[#05070d]/65 to-transparent pointer-events-none z-40 print:hidden"
         aria-hidden="true"
       />
       <header className="sticky top-3 z-50 w-full px-3 sm:px-6 print:hidden">
       <div
         className={cn(
-          "max-w-6xl mx-auto h-14 px-3 sm:px-5 rounded-2xl flex items-center justify-between backdrop-blur-xl border transition-all duration-200",
+          "max-w-6xl mx-auto h-14 px-3 sm:px-5 rounded-2xl flex items-center justify-between backdrop-blur-md border transition-[background-color,border-color,box-shadow] duration-200",
           isScrolled
             ? "bg-[#080a10]/80 border-cyan-500/25 shadow-xl shadow-cyan-950/30"
             : "bg-[#0a0c12]/65 border-white/[0.10] shadow-lg shadow-black/25"
@@ -86,7 +86,7 @@ export default function Navbar() {
                   href={item.href}
                   aria-label={item.label}
                   className={cn(
-                    "relative flex items-center gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-900",
+                    "relative flex items-center gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-900",
                     isActive ? "text-cyan-300" : "text-zinc-400 hover:text-zinc-200"
                   )}
                 >
@@ -112,7 +112,7 @@ export default function Navbar() {
             target="_blank"
             rel="noopener noreferrer"
             aria-label="GitHub"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.10] hover:border-white/[0.20] hover:bg-white/[0.10] text-zinc-300 hover:text-white active:scale-95 transition-all duration-150 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#08080a]"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.10] hover:border-white/[0.20] hover:bg-white/[0.10] text-zinc-300 hover:text-white active:scale-95 transition-[background-color,border-color,color,transform] duration-150 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#08080a]"
           >
             <GithubIcon className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">GitHub</span>

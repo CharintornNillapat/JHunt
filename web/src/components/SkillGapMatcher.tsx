@@ -289,7 +289,7 @@ export default function SkillGapMatcher({
 
   return (
     <SpotlightCard
-      className="p-4 sm:p-6 lg:p-8 border border-white/[0.08] bg-[#0c0d12] rounded-2xl relative overflow-hidden backdrop-blur-xl"
+      className="p-4 sm:p-6 lg:p-8 border border-white/[0.10] bg-[#090d17]/88 rounded-2xl relative overflow-hidden"
       spotlightColor="rgba(6, 182, 212, 0.15)"
     >
       <div className="sr-only" aria-live="polite">

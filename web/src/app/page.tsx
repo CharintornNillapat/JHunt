@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight, BarChart3, Briefcase, ChevronDown } from "lucide-react";
-import { parseTechStack } from "@/lib/format";
 import { getAllProjects } from "@/lib/turso";
 import BlueprintCatalog from "@/components/BlueprintCatalog";
-import KineticMarquee from "@/components/KineticMarquee";
 import ScrollReveal from "@/components/ScrollReveal";
 
 export const metadata: Metadata = {
@@ -24,39 +22,6 @@ export const revalidate = 3600;
 export default async function HomePage() {
   const projects = await getAllProjects();
 
-  const seenTokens = new Set<string>();
-  const marqueeItems: string[] = [];
-  for (const project of projects) {
-    if (project.role && !seenTokens.has(project.role)) {
-      seenTokens.add(project.role);
-      marqueeItems.push(project.role);
-    }
-    for (const tech of parseTechStack(project.tech_stack)) {
-      if (!seenTokens.has(tech)) {
-        seenTokens.add(tech);
-        marqueeItems.push(tech);
-      }
-      if (marqueeItems.length >= 20) break;
-    }
-    if (marqueeItems.length >= 20) break;
-  }
-
-  const resolvedMarquee =
-    marqueeItems.length > 0
-      ? marqueeItems
-      : [
-          "TypeScript",
-          "Python",
-          "FastAPI",
-          "Next.js",
-          "PostgreSQL",
-          "Docker",
-          "AWS",
-          "Go",
-          "React",
-          "Redis",
-        ];
-
   return (
     <div className="flex-1 flex flex-col relative">
       {/* Full-Viewport Editorial Hero Above Persistent Global WebGL Stage */}
@@ -69,7 +34,7 @@ export default async function HomePage() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10 w-full">
           <div className="max-w-4xl">
             {/* Hero Badge */}
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 backdrop-blur-md border border-cyan-500/30 text-cyan-300 text-[11px] font-mono tracking-wide mb-6 shadow-sm">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/80 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono tracking-wide mb-6 shadow-sm">
               <span className="relative flex h-1.5 w-1.5">
                 <span className="animate-ping motion-reduce:hidden absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-400" />
@@ -81,7 +46,7 @@ export default async function HomePage() {
             <h1 className="text-[clamp(3.2rem,7.5vw,5.75rem)] font-extrabold tracking-[-0.04em] leading-[0.98] text-white mb-6">
               <span className="block overflow-hidden">
                 <span className="block hero-reveal-line motion-reduce:animate-none hero-stroke-text">
-                  Portfolio
+                  Portfolio{" "}
                 </span>
               </span>
               <span className="block overflow-hidden">
@@ -107,7 +72,7 @@ export default async function HomePage() {
                 href="#catalog"
                 data-magnetic=""
                 data-cursor="EXPLORE"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-cyan-500/20 hover:bg-cyan-500/30 backdrop-blur-xl border border-cyan-400/45 text-sm font-medium text-cyan-100 shadow-lg shadow-cyan-950/35 transition-all duration-150 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-cyan-500/25 hover:bg-cyan-500/35 border border-cyan-400/45 text-sm font-medium text-cyan-100 shadow-lg shadow-cyan-950/35 transition-colors duration-150 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
               >
                 <span>Explore Blueprints</span>
                 <ArrowRight className="h-4 w-4 text-cyan-300" />
@@ -116,7 +81,7 @@ export default async function HomePage() {
                 href="/jobs"
                 data-magnetic=""
                 data-cursor="OPEN"
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[#0a0c12]/65 hover:bg-[#0e121c]/80 backdrop-blur-xl border border-white/[0.12] hover:border-white/[0.24] text-sm font-medium text-zinc-200 transition-all duration-150 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[#0a0e18]/82 hover:bg-[#0e1424]/90 border border-white/[0.12] hover:border-white/[0.24] text-sm font-medium text-zinc-200 transition-colors duration-150 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
               >
                 <Briefcase className="h-4 w-4 text-cyan-400" />
                 <span>Browse Live Jobs</span>
@@ -125,7 +90,7 @@ export default async function HomePage() {
                 href="/analytics"
                 data-magnetic=""
                 data-cursor="OPEN"
-                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[#0a0c12]/65 hover:bg-[#0e121c]/80 backdrop-blur-xl border border-white/[0.12] hover:border-white/[0.24] text-sm font-medium text-zinc-200 transition-all duration-150 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                className="inline-flex items-center gap-2 px-4 py-3 rounded-xl bg-[#0a0e18]/82 hover:bg-[#0e1424]/90 border border-white/[0.12] hover:border-white/[0.24] text-sm font-medium text-zinc-200 transition-colors duration-150 min-h-[44px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
               >
                 <BarChart3 className="h-4 w-4 text-indigo-400" />
                 <span>Check Your Stack</span>
@@ -143,8 +108,6 @@ export default async function HomePage() {
           </a>
         </div>
       </section>
-
-      <KineticMarquee items={resolvedMarquee} />
 
       {/* Catalog Main */}
       <main

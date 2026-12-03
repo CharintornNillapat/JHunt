@@ -23,6 +23,7 @@ export default function MagneticCursor() {
     let currentY = -100;
     let currentLabel = "";
     let activeMagneticEl: HTMLElement | null = null;
+    let activeMagneticRect: DOMRect | null = null;
     let animId = 0;
 
     const resetMagnetic = () => {
@@ -30,12 +31,45 @@ export default function MagneticCursor() {
         activeMagneticEl.style.transform = "";
         activeMagneticEl = null;
       }
+      activeMagneticRect = null;
+    };
+
+    const tick = () => {
+      currentX += (targetX - currentX) * 0.34;
+      currentY += (targetY - currentY) * 0.34;
+
+      const settled =
+        Math.abs(targetX - currentX) < 0.15 && Math.abs(targetY - currentY) < 0.15;
+      if (settled) {
+        currentX = targetX;
+        currentY = targetY;
+      }
+
+      if (dotRef.current) {
+        dotRef.current.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -50%)`;
+      }
+      if (ringRef.current) {
+        ringRef.current.style.transform = `translate3d(${currentX}px, ${currentY}px, 0) translate(-50%, -50%)`;
+      }
+
+      if (settled) {
+        animId = 0;
+        return;
+      }
+      animId = requestAnimationFrame(tick);
+    };
+
+    const ensureAnimating = () => {
+      if (!animId) {
+        animId = requestAnimationFrame(tick);
+      }
     };
 
     const handlePointerMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse") return;
       targetX = e.clientX;
       targetY = e.clientY;
+      ensureAnimating();
 
       const target = e.target as HTMLElement | null;
       const cursorEl = target?.closest<HTMLElement>("[data-cursor]");
@@ -49,9 +83,15 @@ export default function MagneticCursor() {
       if (magneticEl !== activeMagneticEl) {
         resetMagnetic();
         activeMagneticEl = magneticEl ?? null;
+        activeMagneticRect = activeMagneticEl
+          ? activeMagneticEl.getBoundingClientRect()
+          : null;
       }
       if (activeMagneticEl) {
-        const rect = activeMagneticEl.getBoundingClientRect();
+        if (!activeMagneticRect) {
+          activeMagneticRect = activeMagneticEl.getBoundingClientRect();
+        }
+        const rect = activeMagneticRect;
         if (rect.width > 0 && rect.height > 0) {
           const offsetX = Math.max(
             -9,
@@ -64,6 +104,10 @@ export default function MagneticCursor() {
           activeMagneticEl.style.transform = `translate3d(${offsetX.toFixed(1)}px, ${offsetY.toFixed(1)}px, 0)`;
         }
       }
+    };
+
+    const handleScrollInvalidate = () => {
+      activeMagneticRect = null;
     };
 
     const handlePointerDown = (e: PointerEvent) => {
@@ -80,32 +124,21 @@ export default function MagneticCursor() {
       currentLabel = "";
       setCursorLabel("");
       resetMagnetic();
-    };
-
-    const tick = () => {
-      animId = requestAnimationFrame(tick);
-      currentX += (targetX - currentX) * 0.34;
-      currentY += (targetY - currentY) * 0.34;
-
-      if (dotRef.current) {
-        dotRef.current.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -50%)`;
-      }
-      if (ringRef.current) {
-        ringRef.current.style.transform = `translate3d(${currentX}px, ${currentY}px, 0) translate(-50%, -50%)`;
-      }
+      ensureAnimating();
     };
 
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("scroll", handleScrollInvalidate, { passive: true });
     window.addEventListener("pointerdown", handlePointerDown, { passive: true });
     window.addEventListener("pointerup", handlePointerUp, { passive: true });
     document.addEventListener("mouseleave", handleMouseLeave);
-    animId = requestAnimationFrame(tick);
 
     return () => {
       cancelAnimationFrame(enableRaf);
       if (animId) cancelAnimationFrame(animId);
       resetMagnetic();
       window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("scroll", handleScrollInvalidate);
       window.removeEventListener("pointerdown", handlePointerDown);
       window.removeEventListener("pointerup", handlePointerUp);
       document.removeEventListener("mouseleave", handleMouseLeave);
@@ -132,7 +165,7 @@ export default function MagneticCursor() {
         ref={ringRef}
         className={
           cursorLabel
-            ? "fixed top-0 left-0 flex items-center justify-center rounded-full border border-cyan-400/50 bg-[#070b14]/85 backdrop-blur-md px-3 py-1 text-[10px] font-mono font-semibold tracking-widest text-cyan-200 shadow-lg shadow-cyan-950/50 transition-[width,height,background-color,border-color] duration-150"
+            ? "fixed top-0 left-0 flex items-center justify-center rounded-full border border-cyan-400/50 bg-[#070b14]/92 px-3 py-1 text-[10px] font-mono font-semibold tracking-widest text-cyan-200 shadow-lg shadow-cyan-950/50 transition-[width,height,background-color,border-color] duration-150"
             : "fixed top-0 left-0 flex items-center justify-center rounded-full border border-cyan-400/40 bg-cyan-500/[0.04] transition-[width,height,background-color,border-color] duration-150"
         }
         style={

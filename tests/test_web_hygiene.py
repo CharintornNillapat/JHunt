@@ -1665,7 +1665,8 @@ class TestFullPageWebGLAndGlassUiHygiene(unittest.TestCase):
 
     def test_spotlight_card_and_scroll_reveal_implement_glassmorphism_and_reduced_motion(self):
         spotlight = SPOTLIGHT_CARD_FILE.read_text(encoding="utf-8")
-        self.assertIn("backdrop-blur-xl", spotlight)
+        self.assertNotIn("backdrop-blur-xl", spotlight)
+        self.assertIn("bg-[#0a0e18]/82", spotlight)
         self.assertIn("onPointerMove", spotlight)
         self.assertIn("pointerType", spotlight)
         self.assertNotIn("bg-[#0d0e12]", spotlight)
@@ -1693,7 +1694,8 @@ class TestFullPageWebGLAndGlassUiHygiene(unittest.TestCase):
         self.assertNotIn(opaque_gradient, analytics)
         self.assertIn("<ScrollReveal", jobs)
         self.assertIn("<ScrollReveal", analytics)
-        self.assertIn("backdrop-blur-xl", reader)
+        self.assertNotIn("backdrop-blur-xl", reader)
+        self.assertIn("bg-[#090d17]/", reader)
         self.assertNotIn("from-[#0d0e12]/60 to-[#08080a]", reader)
         self.assertIn(".glass-surface", css)
         self.assertRegex(
@@ -1802,9 +1804,10 @@ class TestStudioVisualOverhaulHygiene(unittest.TestCase):
         section_tag = re.search(r"<section[^>]*>", home)
         self.assertIsNotNone(section_tag)
         self.assertNotIn("border-b", section_tag.group(0))
-        for needle in ("clamp(", "KineticMarquee", "scroll-mt-24"):
+        for needle in ("clamp(", "scroll-mt-24"):
             self.assertIn(needle, home)
-        self.assertTrue(KINETIC_MARQUEE_FILE.exists())
+        self.assertNotIn("KineticMarquee", home)
+        self.assertFalse(KINETIC_MARQUEE_FILE.exists())
         self.assertIn("lg:col-span-2", catalog)
         self.assertIn("Featured", catalog)
 
@@ -1867,9 +1870,7 @@ class TestTask7151HotfixAndPolishHygiene(unittest.TestCase):
         self.assertIn('aria-label="GitHub"', navbar)
         self.assertIn("h-24", navbar)
 
-        marquee = KINETIC_MARQUEE_FILE.read_text(encoding="utf-8")
-        self.assertIn("bg-[#06080f]/45", marquee)
-        self.assertIn("border-white/10", marquee)
+        self.assertFalse(KINETIC_MARQUEE_FILE.exists())
 
         catalog = BLUEPRINT_CATALOG_FILE.read_text(encoding="utf-8")
         self.assertIn("extractProblemExcerpt", catalog)
@@ -1880,6 +1881,78 @@ class TestTask7151HotfixAndPolishHygiene(unittest.TestCase):
         self.assertIn("text-zinc-200/90", home)
         self.assertIn("text-zinc-200/90", analytics)
         self.assertIn("text-zinc-200 font-mono", reader)
+
+
+class TestTask716MarqueeRemovalAndGpuSmoothnessHygiene(unittest.TestCase):
+    def test_kinetic_marquee_removed_and_hero_h1_has_accessible_space(self):
+        self.assertFalse(KINETIC_MARQUEE_FILE.exists())
+        home = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("KineticMarquee", home)
+        self.assertNotIn("parseTechStack", home)
+        self.assertIn('Portfolio{" "}', home)
+
+    def test_three_canvas_gpu_fill_rate_caps_half_res_bloom_and_zero_packet_gc(self):
+        content = THREE_CANVAS_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("Math.min(window.devicePixelRatio || 1, 2)", content)
+        for needle in (
+            "antialias: false",
+            'powerPreference: "default"',
+            "1.25",
+            "composer.setPixelRatio(1)",
+            "Math.floor(width / 2)",
+            "bloomPass?.setSize(",
+            "tmpPacketPos",
+            "packet.curve.getPoint(t, tmpPacketPos)",
+        ):
+            self.assertIn(needle, content)
+
+    def test_compositor_heavy_backdrop_blur_xl_eliminated_from_cards_and_panels(self):
+        for path in (
+            SPOTLIGHT_CARD_FILE,
+            NAVBAR_FILE,
+            HOME_PAGE_FILE,
+            SKILL_GAP_MATCHER_FILE,
+            BLUEPRINT_READER_FILE,
+        ):
+            self.assertNotIn(
+                "backdrop-blur-xl",
+                path.read_text(encoding="utf-8"),
+                f"backdrop-blur-xl remains in {path}",
+            )
+        navbar = NAVBAR_FILE.read_text(encoding="utf-8")
+        home = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        reader = BLUEPRINT_READER_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("backdrop-blur-[2px]", navbar)
+        self.assertIn("backdrop-blur-md", navbar)
+        self.assertNotIn("backdrop-blur-md", home)
+        self.assertNotIn("backdrop-blur-md", reader)
+
+    def test_magnetic_cursor_uses_on_demand_raf_cached_rect_and_no_backdrop_blur(self):
+        cursor = MAGNETIC_CURSOR_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("backdrop-blur-md", cursor)
+        for needle in (
+            "bg-[#070b14]/92",
+            "activeMagneticRect",
+            "ensureAnimating",
+            "< 0.15",
+        ):
+            self.assertIn(needle, cursor)
+
+    def test_scroll_reveal_and_cards_avoid_transition_all_and_permanent_will_change(self):
+        for path in (
+            SCROLL_REVEAL_FILE,
+            SPOTLIGHT_CARD_FILE,
+            NAVBAR_FILE,
+            HOME_PAGE_FILE,
+        ):
+            self.assertNotIn(
+                "transition-all",
+                path.read_text(encoding="utf-8"),
+                f"transition-all remains in {path}",
+            )
+        reveal = SCROLL_REVEAL_FILE.read_text(encoding="utf-8")
+        self.assertIn("transition-[opacity,transform]", reveal)
+        self.assertIn("opacity-0 translate-y-3.5 will-change-[opacity,transform]", reveal)
 
 
 if __name__ == "__main__":

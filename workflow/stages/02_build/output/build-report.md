@@ -1,52 +1,42 @@
-# Build Report: Task 7.15.1
+# Build Report: Task 7.16
 
-- **Task ID**: 7.15.1
-- **Status**: BUILT
-- **Date**: 2026-12-03
-- **Spec**: `workflow/stages/01_spec/output/task-7.15.1-spec.md`
+- **Task ID**: `7.16`
+- **Status**: `BUILT`
+- **Spec**: `workflow/stages/01_spec/output/task-7.16-spec.md`
+- **Ledger**: `docs/contexts/task-ledger.md`
 
-## Files Changed (Strict Allowlist: 11 Files)
+## 1. Summary of Changes (12-File Allowlist)
 
-### Modified
-- `web/src/components/ThreeCanvas.tsx` (P0: removed all 4 `precision mediump float;` declarations so Three.js injects matching shader precision for `uPulse` and all uniforms across vertex/fragment stages while preserving all `smoothstep` `edge0 < edge1` and `pow(max(..., 0.0001))` invariants; P1: switched `baseObsidian` to linear-space `vec3(0.0022, 0.0032, 0.0075)` and linearized mood colors `uColorA * uColorA` / `uColorB * uColorB`, raised `UnrealBloomPass` threshold to `0.78` with strength `0.36` and radius `0.48`, lowered `uGrainAmount` to `0.016`, and softened `FogExp2` density to `0.009`)
-- `web/src/components/KineticMarquee.tsx` (P2: updated marquee strip to translucent frosted glass `bg-[#06080f]/45 backdrop-blur-md border-white/10` with softer `from-[#06080f]/65` edge fades)
-- `web/src/components/BlueprintCatalog.tsx` (P2: added pure SSR-safe `extractProblemExcerpt()` helper; enriched the Featured `lg:col-span-2` Bento card with excerpt, 3-cell `Track`/`Domain`/`Level` highlight strip, up to 7 tech pills, and `/jobs?skills=` footer link)
-- `web/src/components/MagneticCursor.tsx` (P2: increased ring follow lerp from `0.18` to `0.34` and removed `transform` from CSS `transition-[...]` so CSS transitions never fight rAF transforms)
-- `web/src/components/Navbar.tsx` (P2: added `aria-label="GitHub"` on mobile/desktop GitHub link and expanded top clearance veil to `h-24` with `backdrop-blur-[2px]`)
-- `web/src/app/page.tsx` (P2: raised `Scroll to explore blueprints` cue contrast to `text-zinc-200/90`)
-- `web/src/app/analytics/page.tsx` (P2: raised intro subtitle contrast to `text-zinc-200/90`)
-- `web/src/components/BlueprintReader.tsx` (P2: raised top published date contrast to `text-zinc-200`)
-- `tests/test_web_hygiene.py` (appended 4 hermetic regression tests in `TestTask7151HotfixAndPolishHygiene`)
-- `docs/contexts/task-ledger.md` (marked Task 7.15.1 done `[x]`)
-- `workflow/stages/02_build/output/build-report.md` (this report)
+### Deleted
+- `web/src/components/KineticMarquee.tsx`: Removed unused/running marquee component and its CSS marquee keyframes.
 
-## Proof of Failure (Test-First)
+### Modified (`web/`)
+- `web/src/app/page.tsx`: Removed `parseTechStack` and `KineticMarquee` imports, `marqueeItems` / `resolvedMarquee`, and `<KineticMarquee ... />`; added accessible trailing space `Portfolio{" "}` inside Hero `<h1>`; removed `backdrop-blur-md` on Hero badge (`bg-cyan-950/80`) and replaced `backdrop-blur-xl` + `transition-all` across all 3 Hero CTAs with `bg-cyan-500/25 hover:bg-cyan-500/35`, `bg-[#0a0e18]/82 hover:bg-[#0e1424]/90`, and `transition-colors duration-150`.
+- `web/src/components/ThreeCanvas.tsx`: Added `computePixelRatio` (`1` on mobile, `Math.min(window.devicePixelRatio || 1, 1.25)` on desktop), set `antialias: false` and `powerPreference: "default"`, locked `composer.setPixelRatio(1)`, moved `UnrealBloomPass` to half-resolution (`Math.floor(width / 2)`, `Math.floor(height / 2)`, strength `0.36`, radius `0.48`, threshold `0.78`) with matching `ResizeObserver` updates, applied 15% mobile beacon scale reduction (`beaconMobileScale = mobile ? 0.85 : 1.0`), and introduced pre-allocated `tmpPacketPos = new THREE.Vector3()` passed to `packet.curve.getPoint(t, tmpPacketPos)` while keeping shader precision and obsidian calibration intact.
+- `web/src/components/SpotlightCard.tsx`: Replaced `backdrop-blur-xl` + `transition-all` with `bg-[#0a0e18]/82 border-white/[0.11]` and `transition-[transform,border-color,box-shadow]`.
+- `web/src/components/Navbar.tsx`: Removed `backdrop-blur-[2px]` from the `h-24` clearance veil, downgraded the navbar pill blur from `backdrop-blur-xl` to `backdrop-blur-md` with `transition-[background-color,border-color,box-shadow]`, replaced `transition-all` on nav/GitHub links with explicit transitions, and preserved `aria-label="GitHub"`.
+- `web/src/components/MagneticCursor.tsx`: Replaced `bg-[#070b14]/85 backdrop-blur-md` with `bg-[#070b14]/92`, added scroll-invalidated `activeMagneticRect` caching via a passive `"scroll"` listener, and switched to an on-demand `ensureAnimating()` rAF loop that stops when settled (`< 0.15`).
+- `web/src/components/ScrollReveal.tsx`: Replaced `transition-all` and permanent `will-change` with `transition-[opacity,transform]` and conditional `will-change-[opacity,transform]` applied only while hidden.
+- `web/src/components/SkillGapMatcher.tsx`: Removed `backdrop-blur-xl` and updated container styling to `bg-[#090d17]/88 border-white/[0.10]`.
+- `web/src/components/BlueprintReader.tsx`: Removed `backdrop-blur-xl` and `backdrop-blur-md` across all 6 surface containers using dark studio surfaces (`#080b14/90`, `#090d17/88`, `#090d17/90`, `#070a12/88`).
 
-Command run before editing `web/` implementation files:
+### Modified (`tests/` & Bookkeeping)
+- `tests/test_web_hygiene.py`: Updated 4 existing hygiene assertions and added `TestTask716MarqueeRemovalAndGpuSmoothnessHygiene` (5 new tests).
+- `docs/contexts/task-ledger.md`: Recorded completion entry for Task 7.16.
+- `workflow/stages/02_build/output/build-report.md`: Written for Stage 02 handoff.
 
-```powershell
-uv run python -m unittest tests.test_web_hygiene -v
-```
+## 2. Test-First Proof of Failure & Verification Results
 
-Result: `Ran 78 tests in 5.801s` / `FAILED (failures=4)`
-
-Failing tests:
-1. `TestTask7151HotfixAndPolishHygiene.test_three_canvas_has_zero_mediump_precision_overrides_in_shaders`
-2. `TestTask7151HotfixAndPolishHygiene.test_three_canvas_uses_linear_obsidian_black_point_and_selective_bloom`
-3. `TestTask7151HotfixAndPolishHygiene.test_magnetic_cursor_responsive_lerp_and_no_transform_transition_conflict`
-4. `TestTask7151HotfixAndPolishHygiene.test_navbar_github_aria_label_frosted_marquee_featured_card_and_contrast`
-
-## Verification Results
-
-1. **Web Hygiene + Node v24 Tests (`tests.test_web_hygiene`)**:
-   - `Ran 78 tests in 5.360s` -> `OK` (all 4 new tests pass; 0 skipped).
-2. **Web Lint & Production Build (`cd web; npm run lint; npm run build`)** (blanked env; verified only `.env.example` in `web/`):
+1. **Test-First Proof of Failure** (before editing `web/`):
+   - Command: `uv run python -m unittest tests.test_web_hygiene -v`
+   - Result: `Ran 83 tests in 6.030s`, `FAILED (failures=9)` across 4 updated baseline assertions and 5 new tests in `TestTask716MarqueeRemovalAndGpuSmoothnessHygiene`.
+2. **Full Hermetic Test Suite** (post code & ledger edits, production env vars blanked):
+   - Command: `uv run python -m unittest discover tests`
+   - Result: `Ran 339 tests in 30.451s` -> `OK` (339/339 passed).
+3. **Frontend Static Checks** (`web/`):
    - `npm run lint`: exited `0` (0 errors, 0 warnings).
-   - `npm run build`: exited `0` (compiled in 3.3s, TypeScript 5.2s, 10/10 static/SSG/dynamic routes built cleanly in 450ms).
-3. **Full Hermetic Test Suite (`uv run python -m unittest discover tests`, all production env vars blanked)**:
-   - `Ran 334 tests in 26.180s` -> `OK` (zero network, zero live Turso writes).
-4. **Em-dash Check (`U+2014`)**:
-   - `0` occurrences across all 11 Task 7.15.1 allowlisted files and `task-7.15.1-spec.md`.
+   - `npm run build`: exited `0` (`Compiled successfully in 1154ms`, `Finished TypeScript in 6.1s`, `10/10` static/dynamic routes built in `944ms`; only `.env.example` present in `web/`).
 
-## Not Yet Verified / Needs User
-- Live interactive browser console & visual verification on Vercel after Stage 03 Review (`APPROVED`) and explicit user approval for `git commit` / `git push` (specifically confirming zero `WebGL: INVALID_OPERATION` link errors and rich `#06080F` obsidian black-point + Featured Bento card + mobile GitHub `aria-label`).
+## 3. Unverified Items / Remaining Checks
+- Live browser visual inspection and manual GPU/FPS smoothness profiling across desktop and mobile viewports (no live browser server launched during Stage 02 hermetic build).
+- Stage 03 review (`JHunt Reviewer`) and user approval before any `git commit` or `git push`.
