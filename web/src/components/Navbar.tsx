@@ -45,7 +45,7 @@ export default function Navbar() {
   return (
     <>
       <div
-        className="fixed top-0 inset-x-0 h-20 bg-gradient-to-b from-[#05070d]/85 via-[#05070d]/35 to-transparent pointer-events-none z-40 print:hidden"
+        className="fixed top-0 inset-x-0 h-24 bg-gradient-to-b from-[#05070d]/95 via-[#05070d]/65 to-transparent backdrop-blur-[2px] pointer-events-none z-40 print:hidden"
         aria-hidden="true"
       />
       <header className="sticky top-3 z-50 w-full px-3 sm:px-6 print:hidden">
@@ -111,6 +111,7 @@ export default function Navbar() {
             href="https://github.com/CharintornNillapat/JHunt"
             target="_blank"
             rel="noopener noreferrer"
+            aria-label="GitHub"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.10] hover:border-white/[0.20] hover:bg-white/[0.10] text-zinc-300 hover:text-white active:scale-95 transition-all duration-150 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#08080a]"
           >
             <GithubIcon className="h-3.5 w-3.5" />

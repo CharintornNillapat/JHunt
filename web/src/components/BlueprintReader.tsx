@@ -603,7 +603,7 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
               <Briefcase className="h-3 w-3 text-cyan-400" />
               {project.role}
             </span>
-            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400 font-mono ml-auto">
+            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-200 font-mono ml-auto">
               <Calendar className="h-3.5 w-3.5" />
               {formatDate(project.created_at)}
             </span>

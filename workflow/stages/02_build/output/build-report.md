@@ -1,62 +1,52 @@
-# Build Report: Task 7.15
+# Build Report: Task 7.15.1
 
-- **Task ID**: 7.15
+- **Task ID**: 7.15.1
 - **Status**: BUILT
 - **Date**: 2026-12-03
-- **Spec**: `workflow/stages/01_spec/output/task-7.15-spec.md`
+- **Spec**: `workflow/stages/01_spec/output/task-7.15.1-spec.md`
 
-## Files Changed (Strict Allowlist)
-
-### Created
-- `web/src/lib/webgl-events.ts` (SSR-safe `CustomEvent` bus exporting `JHUNT_WEBGL_PULSE_EVENT`, `WebGLPulseKind`, `WebGLPulseDetail`, `dispatchWebGLPulse`)
-- `web/src/components/MagneticCursor.tsx` (SSR/touch/reduced-motion safe custom cursor with cyan core dot, damped label pill for `data-cursor`, and `±9px` magnetic pull for `data-magnetic`, hidden on `@media print`)
-- `web/src/components/KineticMarquee.tsx` (dual-track infinite horizontal marquee with hover pause, scroll-velocity skew, `overflow-hidden`, and `motion-reduce` fallback)
-- `web/src/components/RouteTransition.tsx` (route-aware ~220ms opacity transition emitting `route-change` WebGL pulse without breaking sticky descendants)
-- `workflow/stages/02_build/output/build-report.md` (this report)
+## Files Changed (Strict Allowlist: 11 Files)
 
 ### Modified
-- `web/src/lib/globe-math.ts` (distinct route mood palettes including cyan/electric-violet `/` and indigo/warm-amber `/analytics`)
-- `web/src/components/ThreeCanvas.tsx` (added `EffectComposer` + `RenderPass` + `UnrealBloomPass` + Chromatic Aberration & 2.5% Film Grain `ShaderPass` + `OutputPass` with `try/catch` fallback + full disposal, vertex-displaced Fresnel shell, 160/60 mouse-repelling particle swarm, boosted volumetric rays & fluid silk energy, `JHUNT_WEBGL_PULSE_EVENT` listener, and strict GLSL `smoothstep` `edge0 < edge1` + `pow(max(..., 0.0001))`)
-- `web/src/components/SpotlightCard.tsx` (upgraded to `±6.5deg` pointer-only 3D tilt + `translateY(-6px)` lift, `280px`/`360px` glow, `iridescent-border`, and throttled `card-hover` WebGL pulse)
-- `web/src/components/Navbar.tsx` (added top clearance veil `fixed top-0 inset-x-0 h-20` behind sticky floating glass pill)
-- `web/src/components/BlueprintCatalog.tsx` (Bento featured first card `lg:col-span-2` + `Featured` badge in default `All` view, `data-cursor="VIEW"`, and `filter-change` WebGL pulse)
-- `web/src/components/SkillGapMatcher.tsx` (wired `skill-change` WebGL pulse with skill count on stack changes)
-- `web/src/app/layout.tsx` (mounted `<MagneticCursor />` and wrapped children in `<RouteTransition>`)
-- `web/src/app/page.tsx` (removed `border-b` seam and `from-[#05070d]/85` scrim wall, replaced with soft radial vignette `z-[5]`, editorial `clamp` display headline with `.hero-stroke-text` & `.hero-reveal-line`, magnetic CTAs with `data-cursor`, `<KineticMarquee />`, and `scroll-mt-24` on `#catalog`)
-- `web/src/app/globals.css` (added `.hero-stroke-text`, `@keyframes marquee-scroll`, `@keyframes hero-line-reveal`, `@keyframes route-fade-in`, `@keyframes iridescent-spin` / `.iridescent-border`, and `[data-custom-cursor]` print hide rule)
-- `tests/test_web_hygiene.py` (appended 6 hermetic tests in `TestStudioVisualOverhaulHygiene`)
-- `docs/contexts/task-ledger.md` (marked Task 7.15 done `[x]`)
+- `web/src/components/ThreeCanvas.tsx` (P0: removed all 4 `precision mediump float;` declarations so Three.js injects matching shader precision for `uPulse` and all uniforms across vertex/fragment stages while preserving all `smoothstep` `edge0 < edge1` and `pow(max(..., 0.0001))` invariants; P1: switched `baseObsidian` to linear-space `vec3(0.0022, 0.0032, 0.0075)` and linearized mood colors `uColorA * uColorA` / `uColorB * uColorB`, raised `UnrealBloomPass` threshold to `0.78` with strength `0.36` and radius `0.48`, lowered `uGrainAmount` to `0.016`, and softened `FogExp2` density to `0.009`)
+- `web/src/components/KineticMarquee.tsx` (P2: updated marquee strip to translucent frosted glass `bg-[#06080f]/45 backdrop-blur-md border-white/10` with softer `from-[#06080f]/65` edge fades)
+- `web/src/components/BlueprintCatalog.tsx` (P2: added pure SSR-safe `extractProblemExcerpt()` helper; enriched the Featured `lg:col-span-2` Bento card with excerpt, 3-cell `Track`/`Domain`/`Level` highlight strip, up to 7 tech pills, and `/jobs?skills=` footer link)
+- `web/src/components/MagneticCursor.tsx` (P2: increased ring follow lerp from `0.18` to `0.34` and removed `transform` from CSS `transition-[...]` so CSS transitions never fight rAF transforms)
+- `web/src/components/Navbar.tsx` (P2: added `aria-label="GitHub"` on mobile/desktop GitHub link and expanded top clearance veil to `h-24` with `backdrop-blur-[2px]`)
+- `web/src/app/page.tsx` (P2: raised `Scroll to explore blueprints` cue contrast to `text-zinc-200/90`)
+- `web/src/app/analytics/page.tsx` (P2: raised intro subtitle contrast to `text-zinc-200/90`)
+- `web/src/components/BlueprintReader.tsx` (P2: raised top published date contrast to `text-zinc-200`)
+- `tests/test_web_hygiene.py` (appended 4 hermetic regression tests in `TestTask7151HotfixAndPolishHygiene`)
+- `docs/contexts/task-ledger.md` (marked Task 7.15.1 done `[x]`)
+- `workflow/stages/02_build/output/build-report.md` (this report)
 
 ## Proof of Failure (Test-First)
 
-Command run before creating/editing Task 7.15 web files:
+Command run before editing `web/` implementation files:
 
 ```powershell
 uv run python -m unittest tests.test_web_hygiene -v
 ```
 
-Result: `Ran 74 tests in 6.452s` / `FAILED (failures=6)`
+Result: `Ran 78 tests in 5.801s` / `FAILED (failures=4)`
 
 Failing tests:
-1. `TestStudioVisualOverhaulHygiene.test_editorial_hero_marquee_bento_grid_and_no_scrim_wall`
-2. `TestStudioVisualOverhaulHygiene.test_magnetic_cursor_route_transition_and_nav_overlap_guard`
-3. `TestStudioVisualOverhaulHygiene.test_route_moods_have_distinct_palettes_including_amber_analytics`
-4. `TestStudioVisualOverhaulHygiene.test_spotlight_card_has_6_5_deg_tilt_iridescent_border_and_high_contrast_glow`
-5. `TestStudioVisualOverhaulHygiene.test_three_canvas_uses_postprocessing_bloom_chromatic_repulsion_and_pulse_bus`
-6. `TestStudioVisualOverhaulHygiene.test_webgl_events_bus_is_ssr_safe_and_wired_into_ui`
+1. `TestTask7151HotfixAndPolishHygiene.test_three_canvas_has_zero_mediump_precision_overrides_in_shaders`
+2. `TestTask7151HotfixAndPolishHygiene.test_three_canvas_uses_linear_obsidian_black_point_and_selective_bloom`
+3. `TestTask7151HotfixAndPolishHygiene.test_magnetic_cursor_responsive_lerp_and_no_transform_transition_conflict`
+4. `TestTask7151HotfixAndPolishHygiene.test_navbar_github_aria_label_frosted_marquee_featured_card_and_contrast`
 
 ## Verification Results
 
 1. **Web Hygiene + Node v24 Tests (`tests.test_web_hygiene`)**:
-   - `Ran 74 tests in 6.469s` -> `OK` (all 6 new tests pass; 0 skipped).
+   - `Ran 78 tests in 5.360s` -> `OK` (all 4 new tests pass; 0 skipped).
 2. **Web Lint & Production Build (`cd web; npm run lint; npm run build`)** (blanked env; verified only `.env.example` in `web/`):
    - `npm run lint`: exited `0` (0 errors, 0 warnings).
-   - `npm run build`: exited `0` (compiled in 3.0s, TypeScript 7.2s, 10/10 static/SSG/dynamic routes built cleanly in 714ms).
+   - `npm run build`: exited `0` (compiled in 3.3s, TypeScript 5.2s, 10/10 static/SSG/dynamic routes built cleanly in 450ms).
 3. **Full Hermetic Test Suite (`uv run python -m unittest discover tests`, all production env vars blanked)**:
-   - `Ran 330 tests in 28.029s` -> `OK` (zero network, zero live Turso writes).
+   - `Ran 334 tests in 26.180s` -> `OK` (zero network, zero live Turso writes).
 4. **Em-dash Check (`U+2014`)**:
-   - `0` occurrences across all 16 Task 7.15 allowlisted files and `task-7.15-spec.md`.
+   - `0` occurrences across all 11 Task 7.15.1 allowlisted files and `task-7.15.1-spec.md`.
 
 ## Not Yet Verified / Needs User
-- Live interactive browser verification across `/`, `/jobs`, `/analytics`, and `/blueprints/[id]` (bloom/chromatic aberration/film grain, vertex-displaced Fresnel, particle repulsion, UI pulse sync, magnetic cursor & tilt, Bento grid, marquee skew, floating navbar overlap fix, reduced-motion, and print preview).
-- Stage 03 Review and explicit user approval before any `git commit` or `git push`.
+- Live interactive browser console & visual verification on Vercel after Stage 03 Review (`APPROVED`) and explicit user approval for `git commit` / `git push` (specifically confirming zero `WebGL: INVALID_OPERATION` link errors and rich `#06080F` obsidian black-point + Featured Bento card + mobile GitHub `aria-label`).

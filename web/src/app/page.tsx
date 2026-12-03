@@ -136,7 +136,7 @@ export default async function HomePage() {
           {/* Subtle Scroll Cue */}
           <a
             href="#catalog"
-            className="mt-12 inline-flex items-center gap-1.5 text-xs font-mono text-zinc-400 hover:text-cyan-300 transition-colors"
+            className="mt-12 inline-flex items-center gap-1.5 text-xs font-mono text-zinc-200/90 hover:text-cyan-300 transition-colors"
           >
             <ChevronDown className="h-3.5 w-3.5 animate-bounce motion-reduce:animate-none" />
             <span>Scroll to explore blueprints</span>

@@ -1836,5 +1836,51 @@ class TestStudioVisualOverhaulHygiene(unittest.TestCase):
             self.assertIn(needle, css)
 
 
+class TestTask7151HotfixAndPolishHygiene(unittest.TestCase):
+    def test_three_canvas_has_zero_mediump_precision_overrides_in_shaders(self):
+        content = THREE_CANVAS_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("precision mediump float", content)
+
+    def test_three_canvas_uses_linear_obsidian_black_point_and_selective_bloom(self):
+        content = THREE_CANVAS_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("vec3(0.020, 0.027, 0.051)", content)
+        self.assertIn("uColorA * uColorA", content)
+        match = re.search(
+            r"new\s+UnrealBloomPass\([\s\S]{0,140}?,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,?\s*\)",
+            content,
+        )
+        self.assertIsNotNone(match, "Missing UnrealBloomPass initialization")
+        threshold = float(match.group(3))
+        self.assertGreaterEqual(threshold, 0.75)
+
+    def test_magnetic_cursor_responsive_lerp_and_no_transform_transition_conflict(self):
+        cursor = MAGNETIC_CURSOR_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("transition-[width,height,transform]", cursor)
+        lerp_match = re.search(
+            r"\(targetX\s*-\s*currentX\)\s*\*\s*(\d+(?:\.\d+)?)", cursor
+        )
+        self.assertIsNotNone(lerp_match, "Missing pointer lerp factor in MagneticCursor.tsx")
+        self.assertGreaterEqual(float(lerp_match.group(1)), 0.30)
+
+    def test_navbar_github_aria_label_frosted_marquee_featured_card_and_contrast(self):
+        navbar = NAVBAR_FILE.read_text(encoding="utf-8")
+        self.assertIn('aria-label="GitHub"', navbar)
+        self.assertIn("h-24", navbar)
+
+        marquee = KINETIC_MARQUEE_FILE.read_text(encoding="utf-8")
+        self.assertIn("bg-[#06080f]/45", marquee)
+        self.assertIn("border-white/10", marquee)
+
+        catalog = BLUEPRINT_CATALOG_FILE.read_text(encoding="utf-8")
+        self.assertIn("extractProblemExcerpt", catalog)
+
+        home = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        analytics = ANALYTICS_PAGE_FILE.read_text(encoding="utf-8")
+        reader = BLUEPRINT_READER_FILE.read_text(encoding="utf-8")
+        self.assertIn("text-zinc-200/90", home)
+        self.assertIn("text-zinc-200/90", analytics)
+        self.assertIn("text-zinc-200 font-mono", reader)
+
+
 if __name__ == "__main__":
     unittest.main()

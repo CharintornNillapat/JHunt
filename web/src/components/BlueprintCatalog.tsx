@@ -39,6 +39,52 @@ const CATEGORIES: { id: RoleCategory; label: string }[] = [
   { id: "CLOUD_DEVOPS", label: "Cloud & DevOps" },
 ];
 
+export function extractProblemExcerpt(specMarkdown: string): string {
+  if (!specMarkdown) return "";
+  const normalized = specMarkdown.replace(/\r\n/g, "\n").trim();
+  const withoutFrontmatter = normalized.startsWith("---\n")
+    ? normalized.replace(/^---\n[\s\S]*?\n---\n?/, "")
+    : normalized;
+
+  const lines = withoutFrontmatter.split("\n");
+  const coreIdx = lines.findIndex((line) => /^##\s+core problem\b/i.test(line.trim()));
+  const startIdx = coreIdx >= 0 ? coreIdx + 1 : 0;
+
+  const collected: string[] = [];
+  let inCodeFence = false;
+  for (let i = startIdx; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith("```")) {
+      inCodeFence = !inCodeFence;
+      continue;
+    }
+    if (inCodeFence) continue;
+    if (coreIdx >= 0 && /^#{1,3}\s+/.test(trimmed)) break;
+    if (!trimmed) {
+      if (collected.length > 0) break;
+      continue;
+    }
+    if (trimmed.startsWith("#") || trimmed.startsWith(">") || trimmed === "---") {
+      continue;
+    }
+    collected.push(trimmed.replace(/^[-*]\s+/, ""));
+    if (collected.join(" ").length >= 180) break;
+  }
+
+  const plain = collected
+    .join(" ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[*_`]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!plain) return "";
+  if (plain.length <= 180) return plain;
+  const sliced = plain.slice(0, 177);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return `${(lastSpace > 100 ? sliced.slice(0, lastSpace) : sliced).trim()}...`;
+}
+
 export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogProps) {
   const [selectedCategory, setSelectedCategory] = useState<RoleCategory>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
@@ -304,6 +350,10 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
             {filteredProjects.map((project, index) => {
               const techStack = parseTechStack(project.tech_stack);
               const isFeatured = isDefaultAll && index === 0;
+              const pillLimit = isFeatured ? 7 : 5;
+              const problemExcerpt = isFeatured
+                ? extractProblemExcerpt(project.spec_markdown)
+                : "";
 
               return (
                 <motion.div
@@ -354,26 +404,58 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
                       {/* Blueprint Title */}
                       <Link
                         href={`/blueprints/${project.id}`}
-                        className="block font-semibold text-base text-zinc-100 hover:text-cyan-300 transition-colors leading-snug mb-2.5"
+                        className={cn(
+                          "block font-semibold text-zinc-100 hover:text-cyan-300 transition-colors leading-snug mb-2.5",
+                          isFeatured ? "text-lg sm:text-xl" : "text-base"
+                        )}
                       >
                         {project.title}
                       </Link>
 
-                      {/* Domain & Difficulty */}
-                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400 mb-4 font-mono">
-                        <div className="flex items-center gap-1.5">
-                          <Briefcase className="h-3.5 w-3.5 text-zinc-500" />
-                          <span className="truncate max-w-[200px]">
-                            {project.domain || "High-Scale Tech"}
-                          </span>
+                      {isFeatured && problemExcerpt && (
+                        <p className="text-xs sm:text-sm text-zinc-300/90 leading-relaxed line-clamp-2 mb-4">
+                          {problemExcerpt}
+                        </p>
+                      )}
+
+                      {isFeatured && (
+                        <div className="grid grid-cols-3 gap-2 p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.07] mb-4 font-mono text-[11px]">
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-zinc-400 uppercase block">Track</span>
+                            <span className="text-zinc-200 truncate block">{project.role}</span>
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-zinc-400 uppercase block">Domain</span>
+                            <span className="text-zinc-200 truncate block">
+                              {project.domain || "Tech"}
+                            </span>
+                          </div>
+                          <div className="min-w-0">
+                            <span className="text-[10px] text-zinc-400 uppercase block">Level</span>
+                            <span className="text-zinc-200 truncate block">
+                              {project.difficulty || "Junior"}
+                            </span>
+                          </div>
                         </div>
-                        <span>•</span>
-                        <span className="text-zinc-500">{project.difficulty}</span>
-                      </div>
+                      )}
+
+                      {/* Domain & Difficulty */}
+                      {!isFeatured && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-400 mb-4 font-mono">
+                          <div className="flex items-center gap-1.5">
+                            <Briefcase className="h-3.5 w-3.5 text-zinc-500" />
+                            <span className="truncate max-w-[200px]">
+                              {project.domain || "High-Scale Tech"}
+                            </span>
+                          </div>
+                          <span>•</span>
+                          <span className="text-zinc-500">{project.difficulty}</span>
+                        </div>
+                      )}
 
                       {/* Tech Stack Pills (Click-to-Filter) */}
                       <div className="flex flex-wrap gap-1.5 mb-6">
-                        {techStack.slice(0, 5).map((tech) => {
+                        {techStack.slice(0, pillLimit).map((tech) => {
                           const isSelected =
                             selectedTech?.toLowerCase() === tech.toLowerCase();
                           return (
@@ -397,28 +479,39 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
                             </button>
                           );
                         })}
-                        {techStack.length > 5 && (
+                        {techStack.length > pillLimit && (
                           <span className="font-mono text-[10px] px-2 py-1 rounded bg-zinc-800/40 text-zinc-500 inline-flex items-center">
-                            +{techStack.length - 5}
+                            +{techStack.length - pillLimit}
                           </span>
                         )}
                       </div>
                     </div>
 
                     {/* Card Footer */}
-                    <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between text-xs text-zinc-500">
+                    <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between gap-2 text-xs text-zinc-500">
                       <span className="flex items-center gap-1.5 font-mono text-[11px]">
                         <Calendar className="h-3 w-3" />
                         {formatDate(project.created_at)}
                       </span>
 
-                      <Link
-                        href={`/blueprints/${project.id}`}
-                        className="inline-flex items-center gap-1 text-cyan-400 font-medium hover:translate-x-0.5 transition-transform"
-                      >
-                        <span>View Blueprint</span>
-                        <ArrowRight className="h-3.5 w-3.5" />
-                      </Link>
+                      <div className="flex items-center gap-3">
+                        {isFeatured && techStack.length > 0 && (
+                          <Link
+                            href={`/jobs?skills=${encodeURIComponent(techStack.slice(0, 4).join(","))}`}
+                            className="inline-flex items-center gap-1 text-zinc-300 hover:text-cyan-300 font-mono text-[11px] transition-colors"
+                          >
+                            <Briefcase className="h-3 w-3 text-cyan-400" />
+                            <span>Matching Jobs</span>
+                          </Link>
+                        )}
+                        <Link
+                          href={`/blueprints/${project.id}`}
+                          className="inline-flex items-center gap-1 text-cyan-400 font-medium hover:translate-x-0.5 transition-transform"
+                        >
+                          <span>View Blueprint</span>
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </Link>
+                      </div>
                     </div>
                   </SpotlightCard>
                 </motion.div>

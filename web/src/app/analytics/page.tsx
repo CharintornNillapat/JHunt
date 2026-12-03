@@ -66,7 +66,7 @@ export default async function AnalyticsPage() {
               </span>
             </h1>
 
-            <p className="text-zinc-400 text-sm sm:text-base leading-relaxed">
+            <p className="text-zinc-200/90 text-sm sm:text-base leading-relaxed">
               Explore the most requested skills for entry-level and junior (0-2 yrs) engineering
               roles in Thailand, benchmark your own stack, and check disclosed THB monthly salaries.
             </p>

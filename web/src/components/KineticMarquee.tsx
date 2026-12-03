@@ -63,15 +63,15 @@ export default function KineticMarquee({ items }: KineticMarqueeProps) {
 
   return (
     <div
-      className="relative w-full overflow-hidden border-y border-white/[0.06] bg-[#070a12]/45 backdrop-blur-md py-3.5 group select-none"
+      className="relative w-full overflow-hidden border-y border-white/10 bg-[#06080f]/45 backdrop-blur-md py-3.5 group select-none"
       aria-label="In-demand engineering skills across Thailand blueprints"
     >
       <div
-        className="pointer-events-none absolute inset-y-0 left-0 w-16 sm:w-28 bg-gradient-to-r from-[#05070d] to-transparent z-10"
+        className="pointer-events-none absolute inset-y-0 left-0 w-16 sm:w-28 bg-gradient-to-r from-[#06080f]/65 to-transparent z-10"
         aria-hidden="true"
       />
       <div
-        className="pointer-events-none absolute inset-y-0 right-0 w-16 sm:w-28 bg-gradient-to-l from-[#05070d] to-transparent z-10"
+        className="pointer-events-none absolute inset-y-0 right-0 w-16 sm:w-28 bg-gradient-to-l from-[#06080f]/65 to-transparent z-10"
         aria-hidden="true"
       />
 

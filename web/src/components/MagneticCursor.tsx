@@ -84,8 +84,8 @@ export default function MagneticCursor() {
 
     const tick = () => {
       animId = requestAnimationFrame(tick);
-      currentX += (targetX - currentX) * 0.18;
-      currentY += (targetY - currentY) * 0.18;
+      currentX += (targetX - currentX) * 0.34;
+      currentY += (targetY - currentY) * 0.34;
 
       if (dotRef.current) {
         dotRef.current.style.transform = `translate3d(${targetX}px, ${targetY}px, 0) translate(-50%, -50%)`;
@@ -133,7 +133,7 @@ export default function MagneticCursor() {
         className={
           cursorLabel
             ? "fixed top-0 left-0 flex items-center justify-center rounded-full border border-cyan-400/50 bg-[#070b14]/85 backdrop-blur-md px-3 py-1 text-[10px] font-mono font-semibold tracking-widest text-cyan-200 shadow-lg shadow-cyan-950/50 transition-[width,height,background-color,border-color] duration-150"
-            : "fixed top-0 left-0 flex items-center justify-center rounded-full border border-cyan-400/40 bg-cyan-500/[0.04] transition-[width,height,transform] duration-150"
+            : "fixed top-0 left-0 flex items-center justify-center rounded-full border border-cyan-400/40 bg-cyan-500/[0.04] transition-[width,height,background-color,border-color] duration-150"
         }
         style={
           cursorLabel

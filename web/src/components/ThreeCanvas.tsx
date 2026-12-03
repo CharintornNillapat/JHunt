@@ -36,8 +36,6 @@ const BACKDROP_VERTEX_SHADER = `
 `;
 
 const BACKDROP_FRAGMENT_SHADER = `
-  precision mediump float;
-
   uniform float uTime;
   uniform vec2 uResolution;
   uniform vec2 uMouse;
@@ -113,12 +111,14 @@ const BACKDROP_FRAGMENT_SHADER = `
     float rayFalloff = (1.0 - smoothstep(0.0, 1.45, abs(rayUv.y))) * smoothstep(-0.90, 0.70, -rayUv.x * 0.32 + 0.42);
     float rays = pow(max(rayMask * rayFalloff, 0.0001), 1.45) * uRayIntensity * (1.0 + uPulse * 0.45);
 
-    vec3 baseObsidian = vec3(0.020, 0.027, 0.051);
-    vec3 silkCol = mix(uColorB * 0.34, uColorA * 0.58, ribbon);
+    vec3 baseObsidian = vec3(0.0022, 0.0032, 0.0075);
+    vec3 linA = uColorA * uColorA;
+    vec3 linB = uColorB * uColorB;
+    vec3 silkCol = mix(linB * 0.22, linA * 0.42, ribbon);
     vec3 color = baseObsidian
-      + silkCol * (0.40 + crest * 0.82 + uPulse * 0.25) * uAuroraIntensity * uOpacityScale
-      + mix(uColorA, vec3(0.878, 0.949, 0.996), 0.38) * rays * 0.38 * uOpacityScale
-      + uColorA * cursorInfluence * 0.22 * uOpacityScale;
+      + silkCol * (0.20 + crest * 0.48 + uPulse * 0.16) * uAuroraIntensity * uOpacityScale
+      + mix(linA, vec3(0.68, 0.84, 0.96), 0.30) * rays * 0.24 * uOpacityScale
+      + linA * cursorInfluence * 0.14 * uOpacityScale;
 
     float grain = (hash21(gl_FragCoord.xy + fract(uTime * 17.3)) - 0.5) / 255.0;
     gl_FragColor = vec4(max(color + grain, vec3(0.0)), 1.0);
@@ -146,7 +146,6 @@ const DOTS_VERTEX_SHADER = `
 `;
 
 const DOTS_FRAGMENT_SHADER = `
-  precision mediump float;
   uniform float uOpacityScale;
   uniform vec3 uColorA;
   uniform vec3 uColorB;
@@ -186,7 +185,6 @@ const ATMOSPHERE_VERTEX_SHADER = `
 `;
 
 const ATMOSPHERE_FRAGMENT_SHADER = `
-  precision mediump float;
   uniform float uOpacityScale;
   uniform float uPulse;
   uniform vec3 uColorA;
@@ -205,7 +203,7 @@ const CHROMATIC_GRAIN_SHADER = {
     tDiffuse: { value: null },
     uChromaStrength: { value: 0.0018 },
     uGrainTime: { value: 0 },
-    uGrainAmount: { value: 0.025 },
+    uGrainAmount: { value: 0.016 },
   },
   vertexShader: `
     varying vec2 vUv;
@@ -216,8 +214,6 @@ const CHROMATIC_GRAIN_SHADER = {
     }
   `,
   fragmentShader: `
-    precision mediump float;
-
     uniform sampler2D tDiffuse;
     uniform float uChromaStrength;
     uniform float uGrainTime;
@@ -291,7 +287,7 @@ export default function ThreeCanvas() {
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x05070d, 0.011);
+    scene.fog = new THREE.FogExp2(0x05070d, 0.009);
 
     const startMood = moodRef.current;
     const getScrollProgress = () => {
@@ -574,9 +570,9 @@ export default function ThreeCanvas() {
       const renderPass = new RenderPass(scene, camera);
       bloomPass = new UnrealBloomPass(
         new THREE.Vector2(width, height),
-        0.42,
-        0.55,
-        0.68
+        0.36,
+        0.48,
+        0.78
       );
       chromaPass = new ShaderPass(CHROMATIC_GRAIN_SHADER);
       outputPass = new OutputPass();
@@ -894,7 +890,7 @@ export default function ThreeCanvas() {
       atmoUniforms.uPulse.value = currentPulse;
 
       if (bloomPass) {
-        bloomPass.strength = 0.42 + currentPulse * 0.32 + currentConstellationAccent * 0.14;
+        bloomPass.strength = 0.36 + currentPulse * 0.30 + currentConstellationAccent * 0.12;
       }
       if (chromaPass) {
         chromaPass.uniforms.uChromaStrength.value =
