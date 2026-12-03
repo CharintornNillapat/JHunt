@@ -1360,5 +1360,167 @@ class TestFormatHelpersBehavior(unittest.TestCase):
         self.assertIn("> Note: Keep this body callout.", result)
 
 
+GLOBE_MATH_FILE = WEB_SRC / "lib" / "globe-math.ts"
+THREE_CANVAS_FILE = WEB_SRC / "components" / "ThreeCanvas.tsx"
+HOME_PAGE_FILE = WEB_SRC / "app" / "page.tsx"
+
+
+class TestGlobeMathBehavior(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        major = _node_major_version()
+        if major is None or major < 24:
+            raise unittest.SkipTest(
+                f"Node.js >= 24 required to execute TypeScript module directly (found: {major})"
+            )
+
+    def _run_globe_math(self, script_body: str) -> object:
+        self.assertTrue(
+            GLOBE_MATH_FILE.exists(),
+            f"Missing pure globe math module: {GLOBE_MATH_FILE}",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            mts_file = tmp_path / "globe-math.mts"
+            mts_file.write_text(
+                GLOBE_MATH_FILE.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            runner = tmp_path / "run.mjs"
+            runner.write_text(
+                f'import * as globe from {json.dumps(mts_file.as_uri())};\n{script_body}\n',
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["node", str(runner)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Node exited with {proc.returncode}: {proc.stderr}",
+            )
+            lines = [line for line in proc.stdout.splitlines() if line.strip()]
+            self.assertTrue(lines, f"No stdout from node; stderr={proc.stderr!r}")
+            return json.loads(lines[-1])
+
+    def test_lat_lon_to_vector3_places_bangkok_and_hubs_on_sphere_surface(self):
+        result = self._run_globe_math(
+            "const r = 13.5;\n"
+            "const hubs = globe.TECH_HUBS.map((h) => ({\n"
+            "  id: h.id,\n"
+            "  v: globe.latLonToVector3(h.lat, h.lon, r),\n"
+            "}));\n"
+            "const north = globe.latLonToVector3(90, 0, r);\n"
+            "const south = globe.latLonToVector3(-90, 0, r);\n"
+            "const initRot = globe.computeInitialGlobeRotation(globe.BANGKOK_HUB.lat, globe.BANGKOK_HUB.lon);\n"
+            "console.log(JSON.stringify({ bangkok: globe.BANGKOK_HUB, hubs, north, south, initRot }));"
+        )
+        self.assertEqual(result["bangkok"]["lat"], 13.7563)
+        self.assertEqual(result["bangkok"]["lon"], 100.5018)
+        self.assertEqual(len(result["hubs"]), 6)
+        for item in result["hubs"]:
+            v = item["v"]
+            mag = (v["x"] ** 2 + v["y"] ** 2 + v["z"] ** 2) ** 0.5
+            self.assertAlmostEqual(mag, 13.5, delta=1e-6, msg=item["id"])
+        self.assertAlmostEqual(result["north"]["y"], 13.5, delta=1e-6)
+        self.assertAlmostEqual(result["south"]["y"], -13.5, delta=1e-6)
+        self.assertTrue(isinstance(result["initRot"]["rotX"], (int, float)))
+        self.assertTrue(isinstance(result["initRot"]["rotY"], (int, float)))
+
+    def test_generate_fibonacci_sphere_points_is_deterministic_and_bounded(self):
+        result = self._run_globe_math(
+            "const a = globe.generateFibonacciSpherePoints(128, 13.5);\n"
+            "const b = globe.generateFibonacciSpherePoints(128, 13.5);\n"
+            "const posA = Array.from(a.positions);\n"
+            "const posB = Array.from(b.positions);\n"
+            "const wA = Array.from(a.weights);\n"
+            "const wB = Array.from(b.weights);\n"
+            "console.log(JSON.stringify({ posA, posB, wA, wB }));"
+        )
+        self.assertEqual(len(result["posA"]), 384)
+        self.assertEqual(len(result["wA"]), 128)
+        self.assertEqual(result["posA"], result["posB"])
+        self.assertEqual(result["wA"], result["wB"])
+        for idx in range(128):
+            x, y, z = result["posA"][idx * 3 : idx * 3 + 3]
+            mag = (x ** 2 + y ** 2 + z ** 2) ** 0.5
+            self.assertAlmostEqual(mag, 13.5, delta=1e-5)
+            w = result["wA"][idx]
+            self.assertGreaterEqual(w, 0.1)
+            self.assertLessEqual(w, 1.0)
+
+    def test_compute_arc_control_point_lifts_above_sphere_surface(self):
+        result = self._run_globe_math(
+            "const r = 13.5;\n"
+            "const bkk = globe.latLonToVector3(globe.BANGKOK_HUB.lat, globe.BANGKOK_HUB.lon, r);\n"
+            "const sgHub = globe.TECH_HUBS.find((h) => h.id === 'singapore');\n"
+            "const sfHub = globe.TECH_HUBS.find((h) => h.id === 'san-francisco');\n"
+            "const sg = globe.latLonToVector3(sgHub.lat, sgHub.lon, r);\n"
+            "const sf = globe.latLonToVector3(sfHub.lat, sfHub.lon, r);\n"
+            "const ctrlSg = globe.computeArcControlPoint(bkk, sg);\n"
+            "const ctrlSf = globe.computeArcControlPoint(bkk, sf);\n"
+            "console.log(JSON.stringify({\n"
+            "  magSg: Math.hypot(ctrlSg.x, ctrlSg.y, ctrlSg.z),\n"
+            "  magSf: Math.hypot(ctrlSf.x, ctrlSf.y, ctrlSf.z),\n"
+            "}));"
+        )
+        self.assertGreater(result["magSg"], 13.5)
+        self.assertGreater(result["magSf"], 13.5)
+        self.assertGreater(result["magSf"], result["magSg"])
+
+
+class TestThreeCanvasIglooCobeHygiene(unittest.TestCase):
+    def test_three_canvas_uses_glsl_shaders_bangkok_hub_and_no_external_textures(self):
+        content = THREE_CANVAS_FILE.read_text(encoding="utf-8")
+        for needle in (
+            "globe-math",
+            "ShaderMaterial",
+            "QuadraticBezierCurve3",
+            "FogExp2",
+            "IcosahedronGeometry",
+            "BANGKOK_HUB",
+            "TECH_HUBS",
+        ):
+            self.assertIn(needle, content)
+        for forbidden in ("TextureLoader", "http://", "https://"):
+            self.assertNotIn(forbidden, content)
+        for m in re.finditer(
+            r"smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,", content
+        ):
+            edge0, edge1 = float(m.group(1)), float(m.group(2))
+            self.assertLess(
+                edge0,
+                edge1,
+                f"GLSL smoothstep requires edge0 < edge1, got: {m.group(0)}",
+            )
+        self.assertIn("1.0 - smoothstep(0.30, 0.50, dist)", content)
+        self.assertIn("0.0001), 3.0)", content)
+
+    def test_three_canvas_handles_webgl_fallback_reduced_motion_visibility_and_disposal(self):
+        content = THREE_CANVAS_FILE.read_text(encoding="utf-8")
+        self.assertRegex(content, re.compile(r"try\s*\{[\s\S]{0,220}new\s+THREE\.WebGLRenderer"))
+        for needle in (
+            "prefers-reduced-motion: reduce",
+            "IntersectionObserver",
+            "visibilitychange",
+            "renderer.dispose()",
+            "renderer.forceContextLoss()",
+        ):
+            self.assertIn(needle, content)
+
+    def test_home_page_isolates_hero_stacking_context_with_scrim(self):
+        page_content = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        canvas_content = THREE_CANVAS_FILE.read_text(encoding="utf-8")
+        self.assertRegex(page_content, re.compile(r'<section[^>]*className="[^"]*\bisolate\b'))
+        self.assertIn("z-[5]", page_content)
+        self.assertNotIn("-z-10", page_content)
+        self.assertIn("z-0", canvas_content)
+        self.assertNotIn("-z-10", canvas_content)
+
+
 if __name__ == "__main__":
     unittest.main()

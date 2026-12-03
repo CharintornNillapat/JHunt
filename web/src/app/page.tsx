@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 const ThreeCanvas = dynamic(() => import("@/components/ThreeCanvas"), {
   loading: () => (
     <div
-      className="pointer-events-none absolute inset-x-0 top-0 h-[560px] -z-10 overflow-hidden select-none"
+      className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
       aria-hidden="true"
     />
   ),
@@ -32,8 +32,12 @@ export default async function HomePage() {
   return (
     <div className="flex-1 flex flex-col relative">
       {/* Hero Section with Ambient Constrained Three.js Canvas */}
-      <section className="relative overflow-hidden border-b border-white/[0.07] bg-gradient-to-b from-[#08080a] via-[#0d0e12]/50 to-[#08080a] py-16 sm:py-20">
+      <section className="relative isolate overflow-hidden border-b border-white/[0.07] bg-gradient-to-b from-[#08080a] via-[#0d0e12]/50 to-[#08080a] py-16 sm:py-20">
         <ThreeCanvas />
+        <div
+          className="pointer-events-none absolute inset-0 z-[5] hidden md:block bg-gradient-to-r from-[#08080a] via-[#08080a]/75 to-transparent"
+          aria-hidden="true"
+        />
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="max-w-3xl">
