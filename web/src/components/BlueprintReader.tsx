@@ -496,17 +496,17 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
   }, [cleanMarkdown, copiedSectionId]);
 
   return (
-    <div className="min-h-screen bg-[#08080a] text-zinc-200 flex flex-col relative">
+    <div className="min-h-screen text-zinc-200 flex flex-col relative">
       {/* 1. Sticky Reading Progress Bar */}
-      <div className="fixed top-0 left-0 right-0 h-[2px] z-[60] bg-zinc-900 pointer-events-none print:hidden">
+      <div className="fixed top-0 left-0 right-0 h-[2px] z-[60] bg-zinc-900/60 pointer-events-none print:hidden">
         <div
           className="h-full bg-gradient-to-r from-cyan-500 via-sky-400 to-indigo-500 transition-all duration-75 motion-reduce:transition-none"
           style={{ width: `${scrollProgress}%` }}
         />
       </div>
 
-      {/* 2. Sticky Action Sub-Header (P1-3: sticky top-16 so it does not slide under top-0 Navbar) */}
-      <header className="sticky top-16 z-40 bg-[#08080a]/90 backdrop-blur-md border-b border-white/[0.07] print:hidden">
+      {/* 2. Sticky Action Sub-Header (clears floating glass pill Navbar) */}
+      <header className="sticky top-[74px] z-40 bg-[#080a10]/80 backdrop-blur-xl border-b border-white/[0.08] print:hidden">
         <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-2 overflow-x-auto no-scrollbar">
           {/* Breadcrumb Navigation */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -595,7 +595,7 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
       </header>
 
       {/* 3. Hero & Project Summary */}
-      <section className="border-b border-white/[0.07] bg-gradient-to-b from-[#0d0e12]/60 to-[#08080a] py-10 sm:py-12">
+      <section className="border-b border-white/[0.06] py-10 sm:py-12">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Top Role & Date Row */}
           <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -615,7 +615,7 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
           </h1>
 
           {/* Consolidated Summary Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-xl border border-white/[0.07] bg-[#0c0d12] font-mono text-xs">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-xl border border-white/[0.09] bg-[#0a0c12]/65 backdrop-blur-xl font-mono text-xs shadow-lg shadow-black/20">
             <div>
               <span className="text-[10px] text-zinc-500 uppercase block mb-1">
                 Target Role
@@ -696,10 +696,10 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
       </section>
 
       {/* 4. Insulated Spec Reading Slab with Sticky TOC */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full bg-[#08080a]">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
         {/* Mobile Jump Menu (R-03) */}
         {headings.length > 0 && (
-          <div className="lg:hidden mb-8 p-3 rounded-xl border border-white/[0.08] bg-[#0c0d12]/90 backdrop-blur-md print:hidden">
+          <div className="lg:hidden mb-8 p-3 rounded-xl border border-white/[0.09] bg-[#0a0c12]/75 backdrop-blur-xl print:hidden">
             <details className="group">
               <summary className="flex items-center justify-between cursor-pointer text-xs font-mono text-zinc-300 select-none py-1 min-h-[44px]">
                 <span className="flex items-center gap-2">
@@ -740,13 +740,15 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
         )}
 
         <div className="lg:grid lg:grid-cols-[1fr_260px] gap-10 items-start">
-          <article className="prose prose-invert prose-cyan max-w-none min-w-0">
-            {renderedMarkdown}
-          </article>
+          <div className="rounded-2xl bg-[#090b10]/80 backdrop-blur-xl border border-white/[0.08] p-6 sm:p-10 shadow-xl shadow-black/30 min-w-0">
+            <article className="prose prose-invert prose-cyan max-w-none min-w-0">
+              {renderedMarkdown}
+            </article>
+          </div>
 
           {/* Sticky Desktop TOC */}
           {headings.length > 0 && (
-            <aside className="hidden lg:block sticky top-36 max-h-[calc(100vh-10rem)] overflow-y-auto p-4 rounded-xl border border-white/[0.08] bg-[#0c0d12]/90 backdrop-blur-md print:hidden">
+            <aside className="hidden lg:block sticky top-36 max-h-[calc(100vh-10rem)] overflow-y-auto p-4 rounded-xl border border-white/[0.09] bg-[#0a0c12]/70 backdrop-blur-xl print:hidden">
               <h3 className="text-xs font-mono uppercase tracking-wider text-zinc-400 mb-3 flex items-center gap-1.5 pb-2 border-b border-white/[0.06]">
                 <List className="h-3.5 w-3.5 text-cyan-400" />
                 <span>Table of Contents</span>
@@ -798,7 +800,7 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
       </main>
 
       {/* Footer */}
-      <footer className="border-t border-white/[0.07] bg-[#08080a] py-6 text-center text-xs text-zinc-500 font-mono print:hidden">
+      <footer className="border-t border-white/[0.07] bg-[#07090e]/60 backdrop-blur-md py-6 text-center text-xs text-zinc-500 font-mono print:hidden">
         <div className="max-w-4xl mx-auto px-4">
           JHunt Portfolio Blueprint
         </div>

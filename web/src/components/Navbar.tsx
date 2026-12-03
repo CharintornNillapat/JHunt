@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
@@ -21,6 +22,19 @@ function GithubIcon({ className }: { className?: string }) {
 
 export default function Navbar() {
   const pathname = usePathname();
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => {
+      setIsScrolled(window.scrollY > 24);
+    };
+    const rafId = requestAnimationFrame(onScroll);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll);
+    };
+  }, []);
 
   const navItems = [
     { href: "/", label: "Blueprints", icon: Layers },
@@ -29,24 +43,31 @@ export default function Navbar() {
   ];
 
   return (
-    <header className="sticky top-0 z-50 w-full border-b border-white/[0.07] bg-[#08080a]/85 backdrop-blur-md transition-colors duration-200 print:hidden">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+    <header className="sticky top-3 z-50 w-full px-3 sm:px-6 print:hidden">
+      <div
+        className={cn(
+          "max-w-6xl mx-auto h-14 px-3 sm:px-5 rounded-2xl flex items-center justify-between backdrop-blur-xl border transition-all duration-200",
+          isScrolled
+            ? "bg-[#080a10]/80 border-cyan-500/25 shadow-xl shadow-cyan-950/30"
+            : "bg-[#0a0c12]/65 border-white/[0.10] shadow-lg shadow-black/25"
+        )}
+      >
         {/* Brand / Logo */}
-        <div className="flex items-center gap-4 sm:gap-8">
+        <div className="flex items-center gap-3 sm:gap-6">
           <Link
             href="/"
-            className="flex items-center gap-3 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#08080a] rounded-lg"
+            className="flex items-center gap-2.5 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-[#08080a] rounded-lg"
           >
-            <div className="h-9 w-9 rounded-lg bg-gradient-to-tr from-cyan-500 via-sky-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/20 group-hover:scale-[1.03] active:scale-95 transition-transform duration-200 ease-out">
-              <Terminal className="h-4.5 w-4.5 text-white" />
+            <div className="h-8 w-8 rounded-lg bg-gradient-to-tr from-cyan-500 via-sky-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/20 group-hover:scale-[1.03] active:scale-95 transition-transform duration-200 ease-out">
+              <Terminal className="h-4 w-4 text-white" />
             </div>
-            <span className="font-bold text-base tracking-tight bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
+            <span className="font-bold text-sm sm:text-base tracking-tight bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
               JHunt
             </span>
           </Link>
 
-          {/* Navigation Links with animated active pill (functional on mobile and desktop) */}
-          <nav className="flex items-center gap-1.5 p-1 rounded-lg bg-zinc-900/90 border border-white/[0.06]">
+          {/* Navigation Links with animated active pill */}
+          <nav className="flex items-center gap-1 p-1 rounded-xl bg-white/[0.04] border border-white/[0.06]">
             {navItems.map((item) => {
               const Icon = item.icon;
               const isActive =
@@ -60,14 +81,14 @@ export default function Navbar() {
                   href={item.href}
                   aria-label={item.label}
                   className={cn(
-                    "relative flex items-center gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-md text-xs font-medium transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-900",
+                    "relative flex items-center gap-2 px-2.5 sm:px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-zinc-900",
                     isActive ? "text-cyan-300" : "text-zinc-400 hover:text-zinc-200"
                   )}
                 >
                   {isActive && (
                     <motion.span
                       layoutId="activeNavPill"
-                      className="absolute inset-0 rounded-md bg-cyan-950/70 border border-cyan-500/30 shadow-sm"
+                      className="absolute inset-0 rounded-lg bg-cyan-950/70 border border-cyan-500/30 shadow-sm"
                       transition={{ type: "spring", stiffness: 380, damping: 28 }}
                     />
                   )}
@@ -79,13 +100,13 @@ export default function Navbar() {
           </nav>
         </div>
 
-        {/* GitHub link (mock idle LED pill removed) */}
+        {/* GitHub link */}
         <div className="flex items-center gap-3">
           <a
             href="https://github.com/CharintornNillapat/JHunt"
             target="_blank"
             rel="noopener noreferrer"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-900 border border-white/[0.08] hover:border-white/[0.16] hover:bg-zinc-800 text-zinc-300 hover:text-white active:scale-95 transition-all duration-150 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#08080a]"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.10] hover:border-white/[0.20] hover:bg-white/[0.10] text-zinc-300 hover:text-white active:scale-95 transition-all duration-150 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-1 focus-visible:ring-offset-[#08080a]"
           >
             <GithubIcon className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">GitHub</span>

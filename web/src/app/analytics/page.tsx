@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getMarketAnalytics, calculateSkillGap } from "@/lib/turso";
 import AnalyticsWorkspace from "@/components/AnalyticsWorkspace";
+import ScrollReveal from "@/components/ScrollReveal";
 import SpotlightCard from "@/components/SpotlightCard";
 import { ArrowUpRight, Banknote, Flame, Layers, Sparkles } from "lucide-react";
 
@@ -47,10 +48,10 @@ export default async function AnalyticsPage() {
   return (
     <div className="flex-1 flex flex-col">
       {/* Header Section */}
-      <section className="relative overflow-hidden border-b border-white/[0.07] bg-gradient-to-b from-[#08080a] via-[#0d0e12]/50 to-[#08080a] py-10 sm:py-14">
+      <section className="relative overflow-hidden border-b border-white/[0.06] bg-transparent py-10 sm:py-14">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative">
           <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono tracking-wide mb-4 shadow-sm">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 backdrop-blur-md border border-cyan-500/30 text-cyan-300 text-[11px] font-mono tracking-wide mb-4 shadow-sm">
               <span className="relative flex h-1.5 w-1.5">
                 <span className="animate-ping motion-reduce:hidden absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-400" />
@@ -74,9 +75,10 @@ export default async function AnalyticsPage() {
       </section>
 
       {/* Main Content Area */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full space-y-10">
-        {/* 4 Job-Seeker KPI Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
+        <ScrollReveal className="space-y-10">
+          {/* 4 Job-Seeker KPI Cards */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <SpotlightCard className="p-5 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between text-zinc-400 mb-3">
@@ -153,6 +155,7 @@ export default async function AnalyticsPage() {
           analytics={analytics}
           initialSkillGap={initialSkillGap}
         />
+        </ScrollReveal>
       </main>
     </div>
   );

@@ -1522,5 +1522,185 @@ class TestThreeCanvasIglooCobeHygiene(unittest.TestCase):
         self.assertNotIn("-z-10", canvas_content)
 
 
+GLOBAL_WEBGL_STAGE_FILE = WEB_SRC / "components" / "GlobalWebGLStage.tsx"
+SCROLL_REVEAL_FILE = WEB_SRC / "components" / "ScrollReveal.tsx"
+LAYOUT_FILE = WEB_SRC / "app" / "layout.tsx"
+GLOBALS_CSS_FILE = WEB_SRC / "app" / "globals.css"
+SPOTLIGHT_CARD_FILE = WEB_SRC / "components" / "SpotlightCard.tsx"
+JOBS_PAGE_FILE = WEB_SRC / "app" / "jobs" / "page.tsx"
+ANALYTICS_PAGE_FILE = WEB_SRC / "app" / "analytics" / "page.tsx"
+
+
+class TestGlobeMathScrollAndMoodBehavior(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        major = _node_major_version()
+        if major is None or major < 24:
+            raise unittest.SkipTest(
+                f"Node.js >= 24 required to execute TypeScript module directly (found: {major})"
+            )
+
+    def _run_globe_math(self, script_body: str) -> object:
+        self.assertTrue(
+            GLOBE_MATH_FILE.exists(),
+            f"Missing pure globe math module: {GLOBE_MATH_FILE}",
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            mts_file = tmp_path / "globe-math.mts"
+            mts_file.write_text(
+                GLOBE_MATH_FILE.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            runner = tmp_path / "run.mjs"
+            runner.write_text(
+                f'import * as globe from {json.dumps(mts_file.as_uri())};\n{script_body}\n',
+                encoding="utf-8",
+            )
+            proc = subprocess.run(
+                ["node", str(runner)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Node exited with {proc.returncode}: {proc.stderr}",
+            )
+            lines = [line for line in proc.stdout.splitlines() if line.strip()]
+            self.assertTrue(lines, f"No stdout from node; stderr={proc.stderr!r}")
+            return json.loads(lines[-1])
+
+    def test_get_route_mood_maps_all_routes_and_dims_blueprint_reader(self):
+        result = self._run_globe_math(
+            "const inputs = ['/', '/jobs', '/analytics', '/blueprints/56', null];\n"
+            "const moods = inputs.map((p) => globe.getRouteMood(p));\n"
+            "console.log(JSON.stringify(moods));"
+        )
+        self.assertEqual(
+            [m["key"] for m in result],
+            ["home", "jobs", "analytics", "blueprint", "home"],
+        )
+        home_mood = result[0]
+        bp_mood = result[3]
+        self.assertLess(bp_mood["globeOpacity"], home_mood["globeOpacity"])
+        self.assertLess(bp_mood["motionScale"], home_mood["motionScale"])
+        for mood in result:
+            self.assertEqual(len(mood["primaryRgb"]), 3)
+            self.assertEqual(len(mood["secondaryRgb"]), 3)
+
+    def test_compute_scroll_camera_rig_clamps_progress_and_adapts_for_mobile(self):
+        result = self._run_globe_math(
+            "console.log(JSON.stringify({\n"
+            "  neg: globe.computeScrollCameraRig(-0.5, false, 'home'),\n"
+            "  zero: globe.computeScrollCameraRig(0, false, 'home'),\n"
+            "  one: globe.computeScrollCameraRig(1, false, 'home'),\n"
+            "  over: globe.computeScrollCameraRig(2.5, false, 'home'),\n"
+            "  mob0: globe.computeScrollCameraRig(0, true, 'home'),\n"
+            "  mob1: globe.computeScrollCameraRig(1, true, 'home'),\n"
+            "}));"
+        )
+        self.assertEqual(result["neg"], result["zero"])
+        self.assertEqual(result["over"], result["one"])
+        self.assertGreater(result["one"]["extraRotY"], result["zero"]["extraRotY"])
+        self.assertGreater(result["zero"]["globeX"], 0)
+        self.assertEqual(result["mob0"]["globeX"], 0)
+        self.assertGreater(result["mob0"]["cameraZ"], result["zero"]["cameraZ"])
+
+
+class TestFullPageWebGLAndGlassUiHygiene(unittest.TestCase):
+    def test_layout_mounts_global_webgl_stage_and_home_has_no_duplicate_canvas(self):
+        layout = LAYOUT_FILE.read_text(encoding="utf-8")
+        home = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn("GlobalWebGLStage", layout)
+        self.assertIn("bg-[#05070d]", layout)
+        self.assertNotIn("-z-10", layout)
+        self.assertTrue(
+            GLOBAL_WEBGL_STAGE_FILE.exists(),
+            f"Missing client WebGL wrapper: {GLOBAL_WEBGL_STAGE_FILE}",
+        )
+        stage = GLOBAL_WEBGL_STAGE_FILE.read_text(encoding="utf-8")
+        self.assertIn('"use client"', stage)
+        self.assertIn("ssr: false", stage)
+        self.assertIn("ThreeCanvas", stage)
+        self.assertNotIn("ThreeCanvas", home)
+
+    def test_three_canvas_is_fixed_full_page_with_monopo_unicorn_uniforms_and_glsl_safety(self):
+        content = THREE_CANVAS_FILE.read_text(encoding="utf-8")
+        for needle in (
+            "fixed inset-0",
+            "print:hidden",
+            "usePathname",
+            "getRouteMood",
+            "computeScrollCameraRig",
+            "uMouse",
+            "uMouseVel",
+            "uScroll",
+            "uColorA",
+            "uRayIntensity",
+        ):
+            self.assertIn(needle, content)
+        for m in re.finditer(
+            r"smoothstep\(\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,", content
+        ):
+            edge0, edge1 = float(m.group(1)), float(m.group(2))
+            self.assertLess(
+                edge0,
+                edge1,
+                f"GLSL smoothstep requires edge0 < edge1, got: {m.group(0)}",
+            )
+        pow_calls = re.findall(r"(?<!Math\.)\bpow\s*\(", content)
+        safe_pow_calls = re.findall(
+            r"(?<!Math\.)\bpow\s*\(\s*max\([\s\S]{0,160}?,\s*0\.0001\s*\)",
+            content,
+        )
+        self.assertGreater(len(pow_calls), 0)
+        self.assertEqual(
+            len(pow_calls),
+            len(safe_pow_calls),
+            "Every GLSL pow() call must clamp base with max(..., 0.0001)",
+        )
+
+    def test_spotlight_card_and_scroll_reveal_implement_glassmorphism_and_reduced_motion(self):
+        spotlight = SPOTLIGHT_CARD_FILE.read_text(encoding="utf-8")
+        self.assertIn("backdrop-blur-xl", spotlight)
+        self.assertIn("onPointerMove", spotlight)
+        self.assertIn("pointerType", spotlight)
+        self.assertNotIn("bg-[#0d0e12]", spotlight)
+        self.assertTrue(
+            SCROLL_REVEAL_FILE.exists(),
+            f"Missing ScrollReveal component: {SCROLL_REVEAL_FILE}",
+        )
+        reveal = SCROLL_REVEAL_FILE.read_text(encoding="utf-8")
+        self.assertIn('"use client"', reveal)
+        self.assertIn("IntersectionObserver", reveal)
+        self.assertIn("motion-reduce:", reveal)
+
+    def test_pages_and_globals_css_allow_full_page_webgl_and_hide_canvas_on_print(self):
+        home = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        jobs = JOBS_PAGE_FILE.read_text(encoding="utf-8")
+        analytics = ANALYTICS_PAGE_FILE.read_text(encoding="utf-8")
+        reader = BLUEPRINT_READER_FILE.read_text(encoding="utf-8")
+        css = GLOBALS_CSS_FILE.read_text(encoding="utf-8")
+
+        for needle in ("/jobs", "/analytics", "#catalog", "<ScrollReveal"):
+            self.assertIn(needle, home)
+        opaque_gradient = "from-[#08080a] via-[#0d0e12]/50 to-[#08080a]"
+        self.assertNotIn(opaque_gradient, home)
+        self.assertNotIn(opaque_gradient, jobs)
+        self.assertNotIn(opaque_gradient, analytics)
+        self.assertIn("<ScrollReveal", jobs)
+        self.assertIn("<ScrollReveal", analytics)
+        self.assertIn("backdrop-blur-xl", reader)
+        self.assertNotIn("from-[#0d0e12]/60 to-[#08080a]", reader)
+        self.assertIn(".glass-surface", css)
+        self.assertRegex(
+            css,
+            re.compile(r"@media\s+print\s*\{[\s\S]*\bcanvas\b[\s\S]*display:\s*none\s*!important"),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

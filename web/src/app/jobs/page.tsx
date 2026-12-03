@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { ArrowUpRight, Banknote, Briefcase, Compass, Layers } from "lucide-react";
 import JobsExplorer from "@/components/JobsExplorer";
 import JobsSkeleton from "@/components/JobsSkeleton";
+import ScrollReveal from "@/components/ScrollReveal";
 import SpotlightCard from "@/components/SpotlightCard";
 import { getJuniorJobPostings } from "@/lib/turso";
 
@@ -34,10 +35,10 @@ export default async function JobsPage() {
   return (
     <div className="flex-1 flex flex-col">
       {/* Header Section */}
-      <section className="relative overflow-hidden border-b border-white/[0.07] bg-gradient-to-b from-[#08080a] via-[#0d0e12]/50 to-[#08080a] py-10 sm:py-14">
+      <section className="relative overflow-hidden border-b border-white/[0.06] bg-transparent py-10 sm:py-14">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative flex flex-col md:flex-row md:items-end md:justify-between gap-6">
           <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono tracking-wide mb-4 shadow-sm">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 backdrop-blur-md border border-cyan-500/30 text-cyan-300 text-[11px] font-mono tracking-wide mb-4 shadow-sm">
               <Briefcase className="h-3 w-3 text-cyan-400" />
               <span>Entry & Junior (0-2 yrs) Postings</span>
             </div>
@@ -57,7 +58,7 @@ export default async function JobsPage() {
 
           <Link
             href="/analytics"
-            className="self-start md:self-auto inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-zinc-900/90 hover:bg-cyan-950/80 border border-white/[0.1] hover:border-cyan-500/40 text-xs font-mono text-cyan-300 transition-colors min-h-[44px] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            className="self-start md:self-auto inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0a0c12]/65 backdrop-blur-xl hover:bg-cyan-950/70 border border-white/[0.12] hover:border-cyan-500/40 text-xs font-mono text-cyan-300 transition-colors min-h-[44px] shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
           >
             <Compass className="h-4 w-4 shrink-0" />
             <span>Benchmark Your Stack</span>
@@ -67,8 +68,9 @@ export default async function JobsPage() {
       </section>
 
       {/* Main Content */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full space-y-8">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 flex-1 w-full">
+        <ScrollReveal className="space-y-8">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <SpotlightCard className="p-5 flex flex-col justify-between">
             <div className="flex items-center justify-between text-zinc-400 mb-2">
               <span className="text-xs font-mono">Open Junior Postings</span>
@@ -112,6 +114,7 @@ export default async function JobsPage() {
         <Suspense fallback={<JobsSkeleton />}>
           <JobsExplorer jobs={jobs} />
         </Suspense>
+        </ScrollReveal>
       </main>
     </div>
   );

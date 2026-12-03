@@ -1,17 +1,119 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import { usePathname } from "next/navigation";
 import * as THREE from "three";
 import {
   BANGKOK_HUB,
   TECH_HUBS,
   computeArcControlPoint,
   computeInitialGlobeRotation,
+  computeScrollCameraRig,
   generateFibonacciSpherePoints,
+  getRouteMood,
   latLonToVector3,
+  type RouteMood,
 } from "@/lib/globe-math";
 
 const GLOBE_RADIUS = 13.5;
+
+const BACKDROP_VERTEX_SHADER = `
+  varying vec2 vUv;
+
+  void main() {
+    vUv = uv;
+    gl_Position = vec4(position.xy, 0.9999, 1.0);
+  }
+`;
+
+const BACKDROP_FRAGMENT_SHADER = `
+  precision mediump float;
+
+  uniform float uTime;
+  uniform vec2 uResolution;
+  uniform vec2 uMouse;
+  uniform float uMouseVel;
+  uniform float uScroll;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
+  uniform float uAuroraIntensity;
+  uniform float uRayIntensity;
+  uniform float uRayAngle;
+  uniform float uOpacityScale;
+
+  varying vec2 vUv;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  float noise2d(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    float a = hash21(i);
+    float b = hash21(i + vec2(1.0, 0.0));
+    float c = hash21(i + vec2(0.0, 1.0));
+    float d = hash21(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+  }
+
+  float fbm(vec2 p) {
+    float val = 0.0;
+    float amp = 0.5;
+    mat2 rot = mat2(0.80, 0.60, -0.60, 0.80);
+    for (int i = 0; i < 3; i++) {
+      val += amp * noise2d(p);
+      p = rot * p * 2.02 + vec2(1.7, 9.2);
+      amp *= 0.5;
+    }
+    return val;
+  }
+
+  void main() {
+    float aspect = uResolution.x / max(uResolution.y, 1.0);
+    vec2 aspectUv = (vUv - 0.5) * vec2(aspect, 1.0);
+    vec2 mouseShift = (uMouse - 0.5) * vec2(aspect, 1.0);
+
+    float cursorDist = length(aspectUv - mouseShift);
+    float cursorInfluence = (1.0 - smoothstep(0.0, 0.75, cursorDist)) * (0.14 + uMouseVel * 0.45);
+
+    vec2 p = aspectUv * 1.35 + vec2(uScroll * 0.25, -uScroll * 0.18);
+    vec2 warp1 = vec2(
+      fbm(p + vec2(uTime * 0.04, -uTime * 0.03)),
+      fbm(p + vec2(5.2 - uTime * 0.035, 1.3 + uTime * 0.025))
+    );
+    vec2 warp2 = vec2(
+      fbm(p + 2.4 * warp1 + vec2(uTime * 0.025, 0.0) + mouseShift * cursorInfluence),
+      fbm(p + 2.4 * warp1 + vec2(2.8, -uTime * 0.02))
+    );
+
+    float silk = fbm(p + 1.8 * warp2);
+    float ribbon = smoothstep(0.28, 0.78, silk);
+    float crest = pow(max(smoothstep(0.45, 0.92, silk), 0.0001), 2.2);
+
+    float cs = cos(uRayAngle);
+    float sn = sin(uRayAngle);
+    vec2 rayUv = mat2(cs, -sn, sn, cs) * (aspectUv - vec2(-0.15, 0.55) - (uMouse - 0.5) * 0.08);
+    float beamA = 0.5 + 0.5 * sin(rayUv.x * 7.5 + warp1.x * 1.8 + uTime * 0.18);
+    float beamB = 0.5 + 0.5 * sin(rayUv.x * 13.0 - warp2.y * 1.4 - uTime * 0.12);
+    float rayMask = smoothstep(0.22, 0.88, beamA * 0.65 + beamB * 0.35);
+    float rayFalloff = (1.0 - smoothstep(0.0, 1.35, abs(rayUv.y))) * smoothstep(-0.85, 0.65, -rayUv.x * 0.35 + 0.4);
+    float rays = pow(max(rayMask * rayFalloff, 0.0001), 1.6) * uRayIntensity;
+
+    vec3 baseObsidian = vec3(0.020, 0.027, 0.051);
+    vec3 silkCol = mix(uColorB * 0.24, uColorA * 0.42, ribbon);
+    vec3 color = baseObsidian
+      + silkCol * (0.28 + crest * 0.65) * uAuroraIntensity * uOpacityScale
+      + mix(uColorA, vec3(0.878, 0.949, 0.996), 0.35) * rays * 0.22 * uOpacityScale
+      + uColorA * cursorInfluence * 0.14 * uOpacityScale;
+
+    float grain = (hash21(gl_FragCoord.xy + fract(uTime * 17.3)) - 0.5) / 255.0;
+    gl_FragColor = vec4(max(color + grain, vec3(0.0)), 1.0);
+  }
+`;
 
 const DOTS_VERTEX_SHADER = `
   attribute float aWeight;
@@ -35,6 +137,8 @@ const DOTS_VERTEX_SHADER = `
 const DOTS_FRAGMENT_SHADER = `
   precision mediump float;
   uniform float uOpacityScale;
+  uniform vec3 uColorA;
+  uniform vec3 uColorB;
   varying float vWeight;
   varying float vFrontFacing;
 
@@ -43,11 +147,9 @@ const DOTS_FRAGMENT_SHADER = `
     float alphaCircle = 1.0 - smoothstep(0.30, 0.50, dist);
     if (alphaCircle < 0.01) discard;
 
-    vec3 colIndigo = vec3(0.506, 0.549, 0.973);
-    vec3 colCyan = vec3(0.133, 0.827, 0.933);
     vec3 colIce = vec3(0.878, 0.949, 0.996);
 
-    vec3 baseCol = mix(colIndigo, colCyan, smoothstep(0.15, 0.85, vFrontFacing));
+    vec3 baseCol = mix(uColorB, uColorA, smoothstep(0.15, 0.85, vFrontFacing));
     vec3 finalCol = mix(baseCol, colIce, smoothstep(0.55, 1.0, vWeight) * vFrontFacing * 0.75);
 
     float alpha = alphaCircle * mix(0.14, 0.92, vFrontFacing * vWeight) * uOpacityScale;
@@ -70,12 +172,13 @@ const ATMOSPHERE_VERTEX_SHADER = `
 const ATMOSPHERE_FRAGMENT_SHADER = `
   precision mediump float;
   uniform float uOpacityScale;
+  uniform vec3 uColorA;
   varying vec3 vNormalDir;
   varying vec3 vViewDir;
 
   void main() {
     float fresnel = pow(max(1.0 - max(dot(normalize(vNormalDir), normalize(vViewDir)), 0.0), 0.0001), 3.0);
-    vec3 glowCol = mix(vec3(0.220, 0.741, 0.973), vec3(0.878, 0.949, 0.996), fresnel);
+    vec3 glowCol = mix(uColorA, vec3(0.878, 0.949, 0.996), fresnel);
     gl_FragColor = vec4(glowCol, fresnel * 0.34 * uOpacityScale);
   }
 `;
@@ -89,6 +192,16 @@ interface ArcPacket {
 
 export default function ThreeCanvas() {
   const containerRef = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
+  const moodRef = useRef<RouteMood>(getRouteMood(pathname));
+  const renderStaticRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    moodRef.current = getRouteMood(pathname);
+    if (renderStaticRef.current) {
+      renderStaticRef.current();
+    }
+  }, [pathname]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -96,8 +209,8 @@ export default function ThreeCanvas() {
 
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const width = container.clientWidth || window.innerWidth;
-    const height = container.clientHeight || 540;
-    const isMobileInitial = width < 768;
+    const height = container.clientHeight || window.innerHeight;
+    let currentIsMobile = width < 768;
     const pixelRatio = Math.min(window.devicePixelRatio || 1, 2);
 
     let renderer: THREE.WebGLRenderer;
@@ -113,41 +226,88 @@ export default function ThreeCanvas() {
 
     renderer.setSize(width, height);
     renderer.setPixelRatio(pixelRatio);
-    renderer.setClearColor(0x000000, 0);
+    renderer.setClearColor(0x05070d, 1);
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.FogExp2(0x08080a, 0.011);
+    scene.fog = new THREE.FogExp2(0x05070d, 0.011);
+
+    const startMood = moodRef.current;
+    const getScrollProgress = () => {
+      const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+      return maxScroll > 0 ? Math.max(0, Math.min(1, window.scrollY / maxScroll)) : 0;
+    };
+
+    const initialRig = computeScrollCameraRig(
+      getScrollProgress(),
+      currentIsMobile,
+      startMood.key
+    );
 
     const camera = new THREE.PerspectiveCamera(42, width / height, 0.1, 200);
-    camera.position.set(0, 0, 42);
+    camera.position.set(0, initialRig.cameraY, initialRig.cameraZ);
 
+    // Layer 0: Full-Screen monopo Silk Aurora + Unicorn Volumetric Rays
+    const backdropUniforms = {
+      uTime: { value: 0 },
+      uResolution: { value: new THREE.Vector2(width * pixelRatio, height * pixelRatio) },
+      uMouse: { value: new THREE.Vector2(0.5, 0.5) },
+      uMouseVel: { value: 0 },
+      uScroll: { value: getScrollProgress() },
+      uColorA: { value: new THREE.Color(...startMood.primaryRgb) },
+      uColorB: { value: new THREE.Color(...startMood.secondaryRgb) },
+      uAuroraIntensity: { value: startMood.auroraIntensity },
+      uRayIntensity: { value: startMood.rayIntensity },
+      uRayAngle: { value: initialRig.rayAngle },
+      uOpacityScale: { value: currentIsMobile ? 0.85 : 1.0 },
+    };
+
+    const backdropGeometry = new THREE.PlaneGeometry(2, 2);
+    const backdropMaterial = new THREE.ShaderMaterial({
+      uniforms: backdropUniforms,
+      vertexShader: BACKDROP_VERTEX_SHADER,
+      fragmentShader: BACKDROP_FRAGMENT_SHADER,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const backdropMesh = new THREE.Mesh(backdropGeometry, backdropMaterial);
+    backdropMesh.frustumCulled = false;
+    backdropMesh.renderOrder = -10;
+    scene.add(backdropMesh);
+
+    // Layers 1-4: Scroll-Choreographed 3D Centerpiece (COBE + Igloo)
     const globeGroup = new THREE.Group();
+    globeGroup.position.set(initialRig.globeX, initialRig.globeY, initialRig.globeZ);
+    globeGroup.scale.setScalar(initialRig.globeScale);
+
     const spinGroup = new THREE.Group();
     const initialRotation = computeInitialGlobeRotation(BANGKOK_HUB.lat, BANGKOK_HUB.lon);
-    spinGroup.rotation.set(initialRotation.rotX, initialRotation.rotY, 0);
+    spinGroup.rotation.set(
+      initialRotation.rotX + initialRig.extraRotX,
+      initialRotation.rotY + initialRig.extraRotY,
+      0
+    );
     globeGroup.add(spinGroup);
     scene.add(globeGroup);
 
     const dotsUniforms = {
       uPixelRatio: { value: pixelRatio },
-      uOpacityScale: { value: isMobileInitial ? 0.55 : 1.0 },
+      uOpacityScale: {
+        value: startMood.globeOpacity * (currentIsMobile ? 0.58 : 1.0),
+      },
+      uColorA: { value: new THREE.Color(...startMood.primaryRgb) },
+      uColorB: { value: new THREE.Color(...startMood.secondaryRgb) },
     };
 
     const atmoUniforms = {
-      uOpacityScale: { value: isMobileInitial ? 0.55 : 1.0 },
+      uOpacityScale: {
+        value: startMood.globeOpacity * (currentIsMobile ? 0.58 : 1.0),
+      },
+      uColorA: { value: new THREE.Color(...startMood.primaryRgb) },
     };
-
-    const applyResponsiveLayout = (viewWidth: number) => {
-      const mobile = viewWidth < 768;
-      globeGroup.position.set(mobile ? 0 : 11, mobile ? 0.5 : -0.5, mobile ? -4 : 0);
-      dotsUniforms.uOpacityScale.value = mobile ? 0.55 : 1.0;
-      atmoUniforms.uOpacityScale.value = mobile ? 0.55 : 1.0;
-    };
-    applyResponsiveLayout(width);
 
     // 1. COBE-style 3D Dotted Globe
-    const dotCount = isMobileInitial ? 900 : 2200;
+    const dotCount = currentIsMobile ? 900 : 2200;
     const sphereData = generateFibonacciSpherePoints(dotCount, GLOBE_RADIUS);
     const dotsGeometry = new THREE.BufferGeometry();
     dotsGeometry.setAttribute("position", new THREE.BufferAttribute(sphereData.positions, 3));
@@ -184,7 +344,7 @@ export default function ThreeCanvas() {
     const wireframeMaterial = new THREE.LineBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.06,
+      opacity: 0.06 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -196,7 +356,7 @@ export default function ThreeCanvas() {
     const innerRingMaterial = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.12 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -208,7 +368,7 @@ export default function ThreeCanvas() {
     const outerRingMaterial = new THREE.MeshBasicMaterial({
       color: 0x818cf8,
       transparent: true,
-      opacity: 0.12,
+      opacity: 0.12 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -224,7 +384,7 @@ export default function ThreeCanvas() {
     const beaconMaterial = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.95 * startMood.globeOpacity,
     });
     const beaconMesh = new THREE.Mesh(beaconGeometry, beaconMaterial);
     beaconMesh.position.copy(bkkVec);
@@ -234,7 +394,7 @@ export default function ThreeCanvas() {
     const pulseMaterial = new THREE.MeshBasicMaterial({
       color: 0x22d3ee,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.85 * startMood.globeOpacity,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
@@ -251,18 +411,19 @@ export default function ThreeCanvas() {
     const sharedHubDotMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.85 * startMood.globeOpacity,
     });
     const sharedPacketGeom = new THREE.SphereGeometry(0.14, 10, 10);
     const sharedPacketMat = new THREE.MeshBasicMaterial({
       color: 0xe0f2fe,
       transparent: true,
-      opacity: 0.95,
+      opacity: 0.95 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
 
     const arcPackets: ArcPacket[] = [];
+    const arcMaterials: THREE.LineBasicMaterial[] = [];
     const destinationHubs = TECH_HUBS.filter((hub) => !hub.isPrimary);
 
     destinationHubs.forEach((hub, index) => {
@@ -277,10 +438,11 @@ export default function ThreeCanvas() {
       const arcMaterial = new THREE.LineBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.28 * startMood.globeOpacity,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       });
+      arcMaterials.push(arcMaterial);
       const arcLine = new THREE.Line(arcGeometry, arcMaterial);
       spinGroup.add(arcLine);
 
@@ -302,7 +464,7 @@ export default function ThreeCanvas() {
     });
 
     // 6. Ambient Ice/Data Dust Motes (deterministic distribution)
-    const moteCount = isMobileInitial ? 50 : 120;
+    const moteCount = currentIsMobile ? 50 : 120;
     const motePositions = new Float32Array(moteCount * 3);
     for (let i = 0; i < moteCount; i++) {
       const t = (i + 0.5) / moteCount;
@@ -319,14 +481,32 @@ export default function ThreeCanvas() {
       color: 0xbae6fd,
       size: 0.22,
       transparent: true,
-      opacity: 0.35,
+      opacity: 0.35 * startMood.globeOpacity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const motesPoints = new THREE.Points(motesGeometry, motesMaterial);
     scene.add(motesPoints);
 
+    const applyOpacityToSecondaryLayers = (globeOpacity: number, mobile: boolean) => {
+      const mobileScale = mobile ? 0.58 : 1.0;
+      dotsUniforms.uOpacityScale.value = globeOpacity * mobileScale;
+      atmoUniforms.uOpacityScale.value = globeOpacity * mobileScale;
+      backdropUniforms.uOpacityScale.value = mobile ? 0.85 : 1.0;
+      wireframeMaterial.opacity = 0.06 * globeOpacity;
+      innerRingMaterial.opacity = 0.12 * globeOpacity;
+      outerRingMaterial.opacity = 0.12 * globeOpacity;
+      beaconMaterial.opacity = 0.95 * globeOpacity;
+      sharedHubDotMat.opacity = 0.85 * globeOpacity;
+      sharedPacketMat.opacity = 0.95 * globeOpacity;
+      motesMaterial.opacity = 0.35 * globeOpacity;
+      for (const mat of arcMaterials) {
+        mat.opacity = 0.28 * globeOpacity;
+      }
+    };
+
     const disposeResources = () => {
+      renderStaticRef.current = null;
       scene.traverse((obj) => {
         if (
           obj instanceof THREE.Mesh ||
@@ -350,35 +530,102 @@ export default function ThreeCanvas() {
       }
     };
 
+    const renderStaticFrame = () => {
+      const mood = moodRef.current;
+      const scrollP = getScrollProgress();
+      const rig = computeScrollCameraRig(scrollP, currentIsMobile, mood.key);
+
+      backdropUniforms.uScroll.value = scrollP;
+      backdropUniforms.uColorA.value.setRGB(...mood.primaryRgb);
+      backdropUniforms.uColorB.value.setRGB(...mood.secondaryRgb);
+      backdropUniforms.uAuroraIntensity.value = mood.auroraIntensity;
+      backdropUniforms.uRayIntensity.value = mood.rayIntensity;
+      backdropUniforms.uRayAngle.value = rig.rayAngle;
+      dotsUniforms.uColorA.value.setRGB(...mood.primaryRgb);
+      dotsUniforms.uColorB.value.setRGB(...mood.secondaryRgb);
+      atmoUniforms.uColorA.value.setRGB(...mood.primaryRgb);
+
+      applyOpacityToSecondaryLayers(mood.globeOpacity, currentIsMobile);
+      pulseMaterial.opacity = 0.75 * mood.globeOpacity;
+
+      camera.position.set(0, rig.cameraY, rig.cameraZ);
+      globeGroup.position.set(rig.globeX, rig.globeY, rig.globeZ);
+      globeGroup.scale.setScalar(rig.globeScale);
+      spinGroup.rotation.set(
+        initialRotation.rotX + rig.extraRotX,
+        initialRotation.rotY + rig.extraRotY,
+        0
+      );
+
+      renderer.render(scene, camera);
+    };
+
     // Static composed frame for prefers-reduced-motion: reduce
     if (reduceMotion) {
-      renderer.render(scene, camera);
+      renderStaticRef.current = renderStaticFrame;
+      renderStaticFrame();
       return disposeResources;
     }
 
-    // 7. Heavy Damped Mouse Lerp, ResizeObserver & Dual Pause (Viewport + Tab Visibility)
+    // 7. Heavy Damped Mouse Lerp, Scroll Rig, ResizeObserver & Dual Pause
     let targetOffsetX = 0;
     let targetOffsetY = 0;
     let currentOffsetX = 0;
     let currentOffsetY = 0;
     let baseDriftY = 0;
 
+    let targetMouseUvX = 0.5;
+    let targetMouseUvY = 0.5;
+    let currentMouseUvX = 0.5;
+    let currentMouseUvY = 0.5;
+    let prevMouseUvX = 0.5;
+    let prevMouseUvY = 0.5;
+    let targetMouseVel = 0;
+    let currentMouseVel = 0;
+
+    let targetScroll = getScrollProgress();
+    let currentScroll = targetScroll;
+
+    const targetColorA = new THREE.Color(...startMood.primaryRgb);
+    const targetColorB = new THREE.Color(...startMood.secondaryRgb);
+    let currentGlobeOpacity = startMood.globeOpacity;
+    let currentAurora = startMood.auroraIntensity;
+    let currentRayIntensity = startMood.rayIntensity;
+    let currentMotionScale = startMood.motionScale;
+
     const handleMouseMove = (e: MouseEvent) => {
-      const normX = (e.clientX / window.innerWidth) * 2 - 1;
-      const normY = (e.clientY / window.innerHeight) * 2 - 1;
+      const vw = Math.max(window.innerWidth, 1);
+      const vh = Math.max(window.innerHeight, 1);
+      const normX = (e.clientX / vw) * 2 - 1;
+      const normY = (e.clientY / vh) * 2 - 1;
       targetOffsetY = normX * 0.24;
       targetOffsetX = normY * 0.14;
+
+      const uvX = Math.max(0, Math.min(1, e.clientX / vw));
+      const uvY = Math.max(0, Math.min(1, 1 - e.clientY / vh));
+      const delta = Math.hypot(uvX - prevMouseUvX, uvY - prevMouseUvY);
+      prevMouseUvX = uvX;
+      prevMouseUvY = uvY;
+      targetMouseUvX = uvX;
+      targetMouseUvY = uvY;
+      targetMouseVel = Math.min(1.0, targetMouseVel + delta * 5.0);
     };
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
+
+    const handleScroll = () => {
+      targetScroll = getScrollProgress();
+    };
+    window.addEventListener("scroll", handleScroll, { passive: true });
 
     const resizeObserver = new ResizeObserver((entries) => {
       for (const entry of entries) {
         const { width: newW, height: newH } = entry.contentRect;
         if (newW > 0 && newH > 0) {
+          currentIsMobile = newW < 768;
           camera.aspect = newW / newH;
           camera.updateProjectionMatrix();
           renderer.setSize(newW, newH);
-          applyResponsiveLayout(newW);
+          backdropUniforms.uResolution.value.set(newW * pixelRatio, newH * pixelRatio);
         }
       }
     });
@@ -388,6 +635,7 @@ export default function ThreeCanvas() {
     let isIntersecting = true;
     let isTabVisible = !document.hidden;
     let elapsedSeconds = 0;
+    let shaderSeconds = 0;
     let lastTimestamp = performance.now();
 
     const animate = (now: number) => {
@@ -399,24 +647,68 @@ export default function ThreeCanvas() {
       animationFrameId = requestAnimationFrame(animate);
       const dt = Math.min(0.05, Math.max(0, (now - lastTimestamp) / 1000));
       lastTimestamp = now;
-      elapsedSeconds += dt;
 
-      // Heavy damped lerp (0.045) + subtle continuous drift
+      const mood = moodRef.current;
+      targetColorA.setRGB(...mood.primaryRgb);
+      targetColorB.setRGB(...mood.secondaryRgb);
+
+      backdropUniforms.uColorA.value.lerp(targetColorA, 0.05);
+      backdropUniforms.uColorB.value.lerp(targetColorB, 0.05);
+      dotsUniforms.uColorA.value.copy(backdropUniforms.uColorA.value);
+      dotsUniforms.uColorB.value.copy(backdropUniforms.uColorB.value);
+      atmoUniforms.uColorA.value.copy(backdropUniforms.uColorA.value);
+
+      currentGlobeOpacity += (mood.globeOpacity - currentGlobeOpacity) * 0.05;
+      currentAurora += (mood.auroraIntensity - currentAurora) * 0.05;
+      currentRayIntensity += (mood.rayIntensity - currentRayIntensity) * 0.05;
+      currentMotionScale += (mood.motionScale - currentMotionScale) * 0.05;
+
+      elapsedSeconds += dt * currentMotionScale;
+      shaderSeconds += dt * (0.65 + 0.35 * currentMotionScale);
+
+      // Heavy damped mouse + scroll lerp
       currentOffsetX += (targetOffsetX - currentOffsetX) * 0.045;
       currentOffsetY += (targetOffsetY - currentOffsetY) * 0.045;
-      baseDriftY += 0.0012;
+      currentMouseUvX += (targetMouseUvX - currentMouseUvX) * 0.06;
+      currentMouseUvY += (targetMouseUvY - currentMouseUvY) * 0.06;
+      currentMouseVel += (targetMouseVel - currentMouseVel) * 0.08;
+      targetMouseVel *= 0.85;
+      currentScroll += (targetScroll - currentScroll) * 0.055;
 
-      spinGroup.rotation.x = initialRotation.rotX + currentOffsetX;
-      spinGroup.rotation.y = initialRotation.rotY + currentOffsetY + baseDriftY;
+      const rig = computeScrollCameraRig(currentScroll, currentIsMobile, mood.key);
+      camera.position.z += (rig.cameraZ - camera.position.z) * 0.06;
+      camera.position.y += (rig.cameraY - camera.position.y) * 0.06;
 
-      innerOrbitRing.rotation.z += 0.0008;
-      outerOrbitRing.rotation.z -= 0.0006;
-      motesPoints.rotation.y -= 0.0003;
+      globeGroup.position.x += (rig.globeX - globeGroup.position.x) * 0.06;
+      globeGroup.position.y += (rig.globeY - globeGroup.position.y) * 0.06;
+      globeGroup.position.z += (rig.globeZ - globeGroup.position.z) * 0.06;
+      const nextScale = globeGroup.scale.x + (rig.globeScale - globeGroup.scale.x) * 0.06;
+      globeGroup.scale.setScalar(nextScale);
+
+      baseDriftY += 0.0012 * currentMotionScale;
+      spinGroup.rotation.x = initialRotation.rotX + rig.extraRotX + currentOffsetX;
+      spinGroup.rotation.y =
+        initialRotation.rotY + rig.extraRotY + currentOffsetY + baseDriftY;
+
+      innerOrbitRing.rotation.z += 0.0008 * currentMotionScale;
+      outerOrbitRing.rotation.z -= 0.0006 * currentMotionScale;
+      motesPoints.rotation.y -= 0.0003 * currentMotionScale;
+
+      backdropUniforms.uTime.value = shaderSeconds;
+      backdropUniforms.uMouse.value.set(currentMouseUvX, currentMouseUvY);
+      backdropUniforms.uMouseVel.value = currentMouseVel;
+      backdropUniforms.uScroll.value = currentScroll;
+      backdropUniforms.uAuroraIntensity.value = currentAurora;
+      backdropUniforms.uRayIntensity.value = currentRayIntensity;
+      backdropUniforms.uRayAngle.value =
+        rig.rayAngle + (currentMouseUvX - 0.5) * 0.16;
+
+      applyOpacityToSecondaryLayers(currentGlobeOpacity, currentIsMobile);
 
       const pulsePhase = (elapsedSeconds * 0.55) % 1;
       const pulseScale = 1.0 + pulsePhase * 2.4;
       pulseRing.scale.set(pulseScale, pulseScale, 1);
-      pulseMaterial.opacity = (1 - pulsePhase) * 0.75;
+      pulseMaterial.opacity = (1 - pulsePhase) * 0.75 * currentGlobeOpacity;
 
       for (const packet of arcPackets) {
         const t = (elapsedSeconds * packet.speed + packet.phase) % 1;
@@ -460,6 +752,7 @@ export default function ThreeCanvas() {
         cancelAnimationFrame(animationFrameId);
       }
       window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("scroll", handleScroll);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       intersectionObserver.disconnect();
       resizeObserver.disconnect();
@@ -470,7 +763,7 @@ export default function ThreeCanvas() {
   return (
     <div
       ref={containerRef}
-      className="pointer-events-none absolute inset-0 z-0 overflow-hidden select-none"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden select-none print:hidden"
       aria-hidden="true"
     />
   );
