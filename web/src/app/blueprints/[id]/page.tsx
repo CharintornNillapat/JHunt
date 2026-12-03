@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import { parseTechStack } from "@/lib/format";
 import { getProjectById } from "@/lib/turso";
 import BlueprintReader from "@/components/BlueprintReader";
 
@@ -24,13 +25,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     };
   }
 
-  const techTags = project.tech_stack
-    ? project.tech_stack
-        .split(",")
-        .map((t) => t.trim())
-        .filter(Boolean)
-    : [];
-  const description = `Production portfolio architecture spec for ${project.role} in ${project.domain || "Tech"}. Features: ${techTags.slice(0, 4).join(", ") || "Production Stack"}. Difficulty: ${project.difficulty}.`;
+  const techTags = parseTechStack(project.tech_stack);
+  const description = `Portfolio project blueprint for ${project.role} in ${project.domain || "Tech"}. Stack: ${techTags.slice(0, 4).join(", ") || "Modern Web Stack"}. Difficulty: ${project.difficulty || "Junior Friendly"}.`;
 
   return {
     title: project.title,

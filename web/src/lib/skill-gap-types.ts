@@ -30,6 +30,23 @@ export interface MatchedBlueprint {
   matchPercentage: number;
 }
 
+export interface MatchedJob {
+  id: string;
+  title: string;
+  company: string;
+  url: string | null;
+  source: "JobThai" | "Blognone" | "JobsDB" | "Other";
+  location: string | null;
+  minSalary: number | null;
+  maxSalary: number | null;
+  currency: string | null;
+  postedAt: string | null;
+  role: string;
+  matchedSkills: string[];
+  missingSkills: string[];
+  matchPercentage: number;
+}
+
 export interface SkillGapResponse {
   userSkills: string[];
   totalTechJobs: number;
@@ -37,5 +54,6 @@ export interface SkillGapResponse {
   coverageRate: number; // 0 - 100
   recommendedSkills: RecommendedSkill[];
   relevantBlueprints: MatchedBlueprint[];
+  matchedJobs: MatchedJob[];
   popularSuggestions: string[];
 }

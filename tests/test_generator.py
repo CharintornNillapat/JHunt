@@ -267,6 +267,28 @@ class TestMarkdownExporterAndTemplate(unittest.TestCase):
         self.assertIsNone(result)
         self.assertEqual(len(self.db.get_generated_projects(limit=20)), 1)
 
+    def test_get_default_export_dir_uses_posix_safe_path_off_windows(self):
+        from src.generator.markdown_exporter import DEFAULT_EXPORT_DIR, get_default_export_dir
+
+        posix_dir = get_default_export_dir("posix")
+        self.assertEqual(posix_dir, Path("data/exported_blueprints"))
+        self.assertFalse(str(posix_dir).startswith("C:"))
+        self.assertEqual(get_default_export_dir("nt"), DEFAULT_EXPORT_DIR)
+
+    def test_markdown_exporter_respects_obsidian_vault_path_and_posix_fallback(self):
+        with patch(
+            "src.generator.markdown_exporter.get_default_export_dir",
+            return_value=Path("data/exported_blueprints"),
+        ):
+            with patch.dict("os.environ", {"EXPORT_DIR": "", "OBSIDIAN_VAULT_PATH": ""}):
+                exporter_default = MarkdownExporter(db=self.db)
+                self.assertEqual(exporter_default.export_dir, Path("data/exported_blueprints"))
+
+        vault_dir = Path(self.temp_dir) / "obsidian_vault"
+        with patch.dict("os.environ", {"EXPORT_DIR": "", "OBSIDIAN_VAULT_PATH": str(vault_dir)}):
+            exporter_vault = MarkdownExporter(db=self.db)
+            self.assertEqual(exporter_vault.export_dir, vault_dir)
+
 
 class TestIdeationEngine(unittest.TestCase):
     def setUp(self):

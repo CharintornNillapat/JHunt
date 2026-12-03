@@ -4,13 +4,13 @@ import { getAllProjects } from "@/lib/turso";
 import BlueprintCatalog from "@/components/BlueprintCatalog";
 
 export const metadata: Metadata = {
-  title: "Portfolio Architecture Blueprints",
+  title: "Portfolio Project Blueprints",
   description:
-    "Production-grade systems reverse-engineered from active engineering requirements in Thailand. Explore verifiable architecture specifications with concurrency, persistence, and distributed systems solutions.",
+    "Practical portfolio projects inspired by real entry-level and junior (0-2 yrs) engineering jobs in Thailand across Backend, Frontend, Full-Stack, Data, AI/ML, and Cloud/DevOps.",
   openGraph: {
-    title: "Portfolio Architecture Blueprints | JHunt",
+    title: "Portfolio Project Blueprints | JHunt",
     description:
-      "Production-grade systems reverse-engineered from active engineering requirements in Thailand.",
+      "Practical portfolio projects inspired by real entry-level and junior (0-2 yrs) engineering jobs in Thailand.",
     url: "/",
   },
 };
@@ -37,29 +37,28 @@ export default async function HomePage() {
 
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 relative z-10">
           <div className="max-w-3xl">
-            {/* Telemetry Ingestion Badge */}
+            {/* Hero Badge */}
             <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-950/60 border border-cyan-500/30 text-cyan-300 text-[11px] font-mono tracking-wide mb-6 shadow-sm">
               <span className="relative flex h-1.5 w-1.5">
                 <span className="animate-ping motion-reduce:hidden absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-cyan-400" />
               </span>
-              <span>TECH INGESTION ENGINE</span>
+              <span>Thailand Junior Tech Projects</span>
             </div>
 
             {/* Hero Heading */}
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white mb-5 leading-[1.1]">
               Portfolio{" "}
               <span className="bg-gradient-to-r from-cyan-400 via-sky-300 to-indigo-400 bg-clip-text text-transparent">
-                Architecture Blueprints
+                Project Blueprints
               </span>
             </h1>
 
-            {/* Authoritative Microcopy */}
+            {/* Subtitle */}
             <p className="text-zinc-400 text-sm sm:text-base leading-relaxed mb-8 max-w-2xl">
-              Production-grade systems reverse-engineered from active engineering
-              requirements in Thailand. Every specification addresses real-world
-              concurrency race conditions, distributed locking, and financial
-              reconciliation standards.
+              Practical portfolio projects inspired by real entry-level and junior
+              (0-2 yrs) engineering jobs in Thailand across Backend, Frontend,
+              Full-Stack, Data, AI/ML, and Cloud/DevOps.
             </p>
           </div>
         </div>

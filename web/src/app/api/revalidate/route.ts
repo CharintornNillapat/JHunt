@@ -28,11 +28,12 @@ export async function POST(request: NextRequest) {
     clearSkillGapCache();
     clearSkillGapResponseCache();
     revalidatePath("/");
+    revalidatePath("/jobs");
     revalidatePath("/analytics");
 
     return NextResponse.json({
       revalidated: true,
-      paths: ["/", "/analytics"],
+      paths: ["/", "/jobs", "/analytics"],
       now: Date.now(),
     });
   } catch (err: unknown) {

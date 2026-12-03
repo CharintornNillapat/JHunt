@@ -13,11 +13,13 @@ import {
   ArrowUpRight,
   Layers,
   Banknote,
+  Briefcase,
   Compass,
+  MapPin,
 } from "lucide-react";
 import SpotlightCard from "./SpotlightCard";
 import type { SkillGapResponse } from "@/lib/skill-gap-types";
-import { canonicalizeSkill } from "@/lib/market-helpers";
+import { canonicalizeSkill, sanitizeExternalUrl } from "@/lib/market-helpers";
 import { cn } from "@/lib/utils";
 
 interface SkillGapMatcherProps {
@@ -740,6 +742,145 @@ export default function SkillGapMatcher({
           )}
         </div>
       </div>
+
+      {/* Top Matching Real Job Postings */}
+      {hasSelected && (
+        <div className="pt-6 border-t border-white/[0.06] space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Briefcase className="h-4 w-4 text-cyan-400" />
+              <h3 className="text-sm font-semibold text-white tracking-tight">
+                Top Matching Jobs
+              </h3>
+            </div>
+            <Link
+              href={`/jobs?skills=${encodeURIComponent(selectedSkills.join(","))}`}
+              className="text-xs font-mono text-cyan-400 hover:text-cyan-300 inline-flex items-center gap-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 rounded px-2.5 py-1.5 min-h-[36px] self-start sm:self-auto"
+            >
+              <span>Browse all matching jobs</span>
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+          </div>
+
+          {data?.matchedJobs && data.matchedJobs.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {data.matchedJobs.slice(0, 6).map((job) => {
+                const safeUrl = sanitizeExternalUrl(job.url);
+                const hasThbSalary =
+                  (job.currency ?? "").toUpperCase() === "THB" &&
+                  ((job.minSalary ?? 0) > 0 || (job.maxSalary ?? 0) > 0);
+                const low = job.minSalary ?? 0;
+                const high = job.maxSalary ?? 0;
+                const salaryLabel = hasThbSalary
+                  ? low > 0 && high > 0 && low !== high
+                    ? `฿${Math.min(low, high).toLocaleString()} - ฿${Math.max(low, high).toLocaleString()}/mo`
+                    : `฿${(low || high).toLocaleString()}/mo`
+                  : null;
+
+                return (
+                  <div
+                    key={job.id}
+                    className="p-4 rounded-xl bg-zinc-900/45 border border-white/[0.07] hover:border-cyan-500/30 transition-colors flex flex-col justify-between gap-3"
+                  >
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-800 text-zinc-300 border border-white/[0.06]">
+                              {job.source}
+                            </span>
+                            {job.role !== "Other" && (
+                              <span className="text-[10px] font-mono text-zinc-400">
+                                {job.role}
+                              </span>
+                            )}
+                          </div>
+                          <h4 className="text-sm font-semibold text-zinc-100 leading-snug line-clamp-1">
+                            {job.title}
+                          </h4>
+                          <div className="flex items-center flex-wrap gap-x-2.5 gap-y-0.5 text-[11px] text-zinc-400 mt-0.5">
+                            <span className="text-zinc-300">{job.company}</span>
+                            {job.location && (
+                              <span className="inline-flex items-center gap-1">
+                                <MapPin className="h-3 w-3 text-zinc-500" />
+                                <span>{job.location}</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <span className="shrink-0 text-[11px] font-mono font-bold px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 tabular-nums">
+                          {job.matchPercentage}% match
+                        </span>
+                      </div>
+
+                      {salaryLabel && (
+                        <div className="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-cyan-300 tabular-nums">
+                          <Banknote className="h-3 w-3 text-cyan-400 shrink-0" />
+                          <span>{salaryLabel}</span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {job.matchedSkills.slice(0, 4).map((skill) => (
+                          <span
+                            key={skill}
+                            className="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-950/60 border border-cyan-500/40 text-cyan-300"
+                          >
+                            ✓ {skill}
+                          </span>
+                        ))}
+                        {job.missingSkills.slice(0, 3).map((skill) => (
+                          <button
+                            key={skill}
+                            type="button"
+                            onClick={() => onAddSkill(skill)}
+                            title={`Add ${skill} to your stack`}
+                            className="text-[10px] font-mono px-2 py-0.5 rounded bg-zinc-950 border border-white/[0.1] text-zinc-300 hover:text-cyan-300 hover:border-cyan-500/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                          >
+                            + {skill}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-end pt-2 border-t border-white/[0.05]">
+                      {safeUrl ? (
+                        <a
+                          href={safeUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-800/80 hover:bg-cyan-950 border border-white/[0.08] hover:border-cyan-500/40 text-xs font-mono text-cyan-300 hover:text-cyan-200 transition-colors min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                        >
+                          <span>Open Posting</span>
+                          <ArrowUpRight className="h-3.5 w-3.5" />
+                        </a>
+                      ) : (
+                        <span className="text-[11px] font-mono text-zinc-500">
+                          Link unavailable
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="p-5 rounded-xl bg-zinc-900/30 border border-dashed border-white/[0.08] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <p className="text-xs text-zinc-400">
+                No extracted junior job postings directly match those exact skills yet.
+              </p>
+              <Link
+                href="/jobs"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-zinc-900 border border-white/10 text-xs font-mono text-cyan-300 hover:border-cyan-500/40 transition-colors min-h-[44px] self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+              >
+                <span>Explore all jobs</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
     </SpotlightCard>
   );
 }

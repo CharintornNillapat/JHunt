@@ -22,14 +22,14 @@ jobs:
     steps:
       # ── 1. Checkout code ──────────────────────────────────────────
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       # ── 2. Restore seen_jobs.json from cache ──────────────────────
       # Cache entries are immutable, so the save step below writes a NEW key on
       # every run (keyed by run_id) and this step prefix-matches the most recent
       # one via restore-keys. A fixed key would freeze state after the first run.
       - name: Restore job state cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: data/seen_jobs.json
           key: seen-jobs-state-v2-${{ github.run_id }}
@@ -44,7 +44,7 @@ jobs:
 
       # ── 4. Set up uv and Python ───────────────────────────────────
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
           cache-dependency-glob: "requirements.lock"
@@ -83,7 +83,7 @@ jobs:
       # ── 7. Save updated state back to cache ───────────────────────
       - name: Save job state cache
         if: always()    # Save even if scraper partially fails
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: data/seen_jobs.json
           key: seen-jobs-state-v2-${{ github.run_id }}

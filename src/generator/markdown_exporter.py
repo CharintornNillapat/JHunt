@@ -21,6 +21,15 @@ from src.storage.db import DatabaseManager
 DEFAULT_EXPORT_DIR = Path(
     r"C:\Users\MRmar\Desktop\Mid years projects\Ideas\Real-world-tech-industrial-insight-for-building-project"
 )
+POSIX_DEFAULT_EXPORT_DIR = Path("data/exported_blueprints")
+
+
+def get_default_export_dir(os_name: Optional[str] = None) -> Path:
+    """Returns the Windows vault path on Windows and a safe repo-local path on POSIX/CI."""
+    effective_os = os_name if os_name is not None else os.name
+    if effective_os == "nt":
+        return DEFAULT_EXPORT_DIR
+    return Path("data/exported_blueprints")
 
 
 _FILLER_TITLE_WORDS = frozenset({
@@ -166,13 +175,16 @@ class MarkdownExporter:
         turso: Optional[Any] = None,
         storage: Optional[Any] = None,
     ):
-        env_export_dir = os.getenv("EXPORT_DIR")
+        env_export_dir = (os.getenv("EXPORT_DIR") or "").strip()
+        env_vault_path = (os.getenv("OBSIDIAN_VAULT_PATH") or "").strip()
         if export_dir is not None:
             self.export_dir = Path(export_dir)
         elif env_export_dir:
             self.export_dir = Path(env_export_dir)
+        elif env_vault_path:
+            self.export_dir = Path(env_vault_path)
         else:
-            self.export_dir = DEFAULT_EXPORT_DIR
+            self.export_dir = get_default_export_dir()
 
         self.storage = storage or db or turso
         if self.storage is None:

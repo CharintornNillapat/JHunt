@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -827,6 +828,536 @@ class TestTursoSqlSchemaParity(unittest.TestCase):
             re.search(r"\bs\.skill\b", turso_content),
             "Non-existent column s.skill found in web/src/lib/turso.ts",
         )
+
+
+JOBS_PAGE_FILE = WEB_SRC / "app" / "jobs" / "page.tsx"
+JOBS_EXPLORER_FILE = WEB_SRC / "components" / "JobsExplorer.tsx"
+JOBS_SKELETON_FILE = WEB_SRC / "components" / "JobsSkeleton.tsx"
+NAVBAR_FILE = WEB_SRC / "components" / "Navbar.tsx"
+SITEMAP_FILE = WEB_SRC / "app" / "sitemap.ts"
+SKILL_GAP_TYPES_FILE = WEB_SRC / "lib" / "skill-gap-types.ts"
+
+
+class TestJobsFeatureHygiene(unittest.TestCase):
+    def test_jobs_page_uses_isr_and_suspense_explorer(self):
+        self.assertTrue(
+            JOBS_PAGE_FILE.is_file(),
+            f"Missing jobs page: {JOBS_PAGE_FILE.relative_to(ROOT)}",
+        )
+        content = JOBS_PAGE_FILE.read_text(encoding="utf-8")
+        self.assertRegex(content, r"export\s+const\s+revalidate\s*=\s*3600\b")
+        self.assertIn("getJuniorJobPostings", content)
+        self.assertIn("<Suspense", content)
+        self.assertIn("<JobsExplorer", content)
+        self.assertTrue(
+            JOBS_SKELETON_FILE.is_file(),
+            f"Missing jobs skeleton: {JOBS_SKELETON_FILE.relative_to(ROOT)}",
+        )
+
+    def test_navbar_sitemap_and_revalidate_include_jobs_route(self):
+        navbar = NAVBAR_FILE.read_text(encoding="utf-8")
+        sitemap = SITEMAP_FILE.read_text(encoding="utf-8")
+        revalidate = REVALIDATE_ROUTE_FILE.read_text(encoding="utf-8")
+
+        self.assertRegex(navbar, r"""href:\s*["']/jobs["']""")
+        self.assertIn("/jobs", sitemap)
+        self.assertRegex(revalidate, r"""revalidatePath\(\s*["']/jobs["']\s*\)""")
+        self.assertIn('"/jobs"', revalidate)
+
+    def test_jobs_explorer_uses_safe_external_links_and_pagination(self):
+        self.assertTrue(
+            JOBS_EXPLORER_FILE.is_file(),
+            f"Missing jobs explorer: {JOBS_EXPLORER_FILE.relative_to(ROOT)}",
+        )
+        content = JOBS_EXPLORER_FILE.read_text(encoding="utf-8")
+        self.assertIn('rel="noopener noreferrer"', content)
+        self.assertIn('target="_blank"', content)
+        self.assertIn("filterJobPostings", content)
+        self.assertIn("parseSkillsQueryParam", content)
+        self.assertNotIn("javascript:", content.lower())
+
+    def test_skill_gap_matcher_renders_matching_jobs_and_links_to_jobs_page(self):
+        types_content = SKILL_GAP_TYPES_FILE.read_text(encoding="utf-8")
+        turso_content = TURSO_TS_FILE.read_text(encoding="utf-8")
+        matcher_content = SKILL_GAP_MATCHER_FILE.read_text(encoding="utf-8")
+
+        self.assertIn("matchedJobs", types_content)
+        self.assertIn("rankMatchingJobs", turso_content)
+        self.assertIn("matchedJobs", matcher_content)
+        self.assertIn("/jobs?skills=", matcher_content)
+        self.assertIn('rel="noopener noreferrer"', matcher_content)
+
+    def test_turso_ts_jobs_and_skill_gap_sql_match_python_sqlite_schema(self):
+        turso_content = TURSO_TS_FILE.read_text(encoding="utf-8")
+
+        jobs_fn_match = re.search(
+            r"export async function getJuniorJobPostings[\s\S]*?export async function getMarketAnalytics",
+            turso_content,
+        )
+        self.assertIsNotNone(jobs_fn_match, "getJuniorJobPostings not found in web/src/lib/turso.ts")
+        jobs_sql_match = re.search(
+            r"turso\.execute\(\s*\{\s*sql:\s*([`\"'])\s*(SELECT\b[\s\S]*?)\1",
+            jobs_fn_match.group(0),
+            re.IGNORECASE,
+        )
+        self.assertIsNotNone(jobs_sql_match, "Parameterized SQL query not found in getJuniorJobPostings")
+        jobs_sql = jobs_sql_match.group(2).strip()
+
+        gap_fn_match = re.search(
+            r"export async function getSkillGapBaseData\(\)[\s\S]*?export async function calculateSkillGap",
+            turso_content,
+        )
+        self.assertIsNotNone(gap_fn_match)
+        gap_sql_match = re.search(
+            r"turso\.execute\(\s*([`\"'])\s*(SELECT\b[\s\S]*?)\1\s*\)",
+            gap_fn_match.group(0),
+            re.IGNORECASE,
+        )
+        self.assertIsNotNone(gap_sql_match)
+        gap_sql = gap_sql_match.group(2).strip()
+
+        conn = sqlite3.connect(":memory:")
+        conn.row_factory = sqlite3.Row
+        try:
+            for stmt in SCHEMA_STATEMENTS:
+                conn.execute(stmt)
+
+            conn.execute(
+                """
+                INSERT INTO jobs (
+                    id, title, company, url, location, salary, work_type,
+                    raw_content, source, min_salary, max_salary, currency, posted_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "jobthai_2001",
+                    "Junior Backend Developer",
+                    "Acme Tech",
+                    "https://www.jobthai.com/en/company/job/2001",
+                    "Bangkok",
+                    "35,000 - 45,000 THB",
+                    "Full-time",
+                    "Python FastAPI PostgreSQL",
+                    "jobthai",
+                    35000,
+                    45000,
+                    "THB",
+                    "2026-12-01T08:00:00Z",
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO skills_extracted (
+                    job_id, skill_name, category, experience_level,
+                    must_have_skills, nice_to_have_skills, frameworks,
+                    databases, cloud_infra, tools
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "jobthai_2001",
+                    "Python",
+                    "language",
+                    "Junior",
+                    "Python, FastAPI",
+                    "Docker",
+                    "FastAPI",
+                    "PostgreSQL",
+                    "AWS",
+                    "Git",
+                ),
+            )
+            conn.commit()
+
+            jobs_rows = conn.execute(jobs_sql, (50,)).fetchall()
+            self.assertEqual(len(jobs_rows), 1)
+            j_row = dict(jobs_rows[0])
+            for key in ("id", "title", "company", "url", "source", "min_salary", "max_salary", "currency", "posted_at"):
+                self.assertIn(key, j_row)
+            self.assertEqual(j_row["company"], "Acme Tech")
+            self.assertEqual(j_row["url"], "https://www.jobthai.com/en/company/job/2001")
+
+            gap_rows = conn.execute(gap_sql).fetchall()
+            self.assertEqual(len(gap_rows), 1)
+            g_row = dict(gap_rows[0])
+            for key in ("job_title", "company", "url", "source", "min_salary", "max_salary", "currency", "posted_at"):
+                self.assertIn(key, g_row)
+        finally:
+            conn.close()
+
+
+class TestJobsHelpersBehavior(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        major = _node_major_version()
+        if major is None or major < 24:
+            raise unittest.SkipTest(
+                f"Node.js >= 24 required to execute TypeScript module directly (found: {major})"
+            )
+
+    def _run_market_helper(self, script_body: str) -> object:
+        helper_runner = TestMarketHelpersBehavior()
+        return helper_runner._run_market_helper(script_body)
+
+    def test_sanitize_external_url_allows_http_https_and_blocks_xss_schemes(self):
+        inputs = [
+            "https://www.jobthai.com/en/company/job/123",
+            "http://jobs.blognone.com/job/abc",
+            "javascript:alert(1)",
+            "JAVASCRIPT:void(0)",
+            "data:text/html,<script>x</script>",
+            "vbscript:msgbox(1)",
+            "file:///etc/passwd",
+            "not-a-url",
+            "",
+            None,
+        ]
+        result = self._run_market_helper(
+            f"const inputs = {json.dumps(inputs)};\n"
+            "console.log(JSON.stringify(inputs.map((u) => mh.sanitizeExternalUrl(u))));"
+        )
+        self.assertEqual(
+            result,
+            [
+                "https://www.jobthai.com/en/company/job/123",
+                "http://jobs.blognone.com/job/abc",
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ],
+        )
+
+    def test_normalize_job_source_resolves_source_and_id_prefix(self):
+        cases = [
+            ("jobthai", "x"),
+            ("Blognone", "x"),
+            (None, "jobthai_123"),
+            ("", "blognone_abc"),
+            (None, "jobsdb_99"),
+            (None, "other_1"),
+        ]
+        result = self._run_market_helper(
+            f"const cases = {json.dumps(cases)};\n"
+            "console.log(JSON.stringify(cases.map(([s, id]) => mh.normalizeJobSource(s, id))));"
+        )
+        self.assertEqual(
+            result,
+            ["JobThai", "Blognone", "JobThai", "Blognone", "JobsDB", "Other"],
+        )
+
+    def test_parse_skills_query_param_handles_csv_and_single_skill_deduped(self):
+        result = self._run_market_helper(
+            'console.log(JSON.stringify(mh.parseSkillsQueryParam("python, SQL, py, NextJS", "sql")));'
+        )
+        self.assertEqual(result, ["Python", "SQL", "Next.js"])
+
+    def test_filter_job_postings_applies_query_role_source_skills_and_salary_only(self):
+        jobs = [
+            {
+                "id": "jobthai_1",
+                "title": "Junior Python Backend Developer",
+                "company": "Alpha FinTech",
+                "url": "https://www.jobthai.com/en/company/job/1",
+                "source": "JobThai",
+                "location": "Bangkok",
+                "salaryText": "35,000 - 45,000 THB",
+                "minSalary": 35000,
+                "maxSalary": 45000,
+                "currency": "THB",
+                "postedAt": "2026-12-01",
+                "experienceLevel": "Junior",
+                "role": "Backend",
+                "skills": ["Python", "SQL", "Docker"],
+            },
+            {
+                "id": "blognone_2",
+                "title": "Junior Frontend React Developer",
+                "company": "Beta Studio",
+                "url": "https://jobs.blognone.com/job/2",
+                "source": "Blognone",
+                "location": "Remote",
+                "salaryText": None,
+                "minSalary": None,
+                "maxSalary": None,
+                "currency": None,
+                "postedAt": "2026-12-02",
+                "experienceLevel": "Entry",
+                "role": "Frontend",
+                "skills": ["TypeScript", "React"],
+            },
+            {
+                "id": "jobthai_3",
+                "title": "Junior Python Data Engineer",
+                "company": "Gamma Analytics",
+                "url": "https://www.jobthai.com/en/company/job/3",
+                "source": "JobThai",
+                "location": "Chiang Mai",
+                "salaryText": "40,000 THB",
+                "minSalary": 40000,
+                "maxSalary": 40000,
+                "currency": "THB",
+                "postedAt": "2026-11-28",
+                "experienceLevel": "Junior",
+                "role": "Data",
+                "skills": ["Python"],
+            },
+        ]
+        result = self._run_market_helper(
+            f"const jobs = {json.dumps(jobs)};\n"
+            "console.log(JSON.stringify({"
+            'byQuery: mh.filterJobPostings(jobs, { query: "beta" }).map((j) => j.id),'
+            'byRole: mh.filterJobPostings(jobs, { role: "Frontend" }).map((j) => j.id),'
+            'bySource: mh.filterJobPostings(jobs, { source: "JobThai" }).map((j) => j.id),'
+            'bySalary: mh.filterJobPostings(jobs, { salaryOnly: true }).map((j) => j.id),'
+            'bySkills: mh.filterJobPostings(jobs, { skills: ["Python", "SQL"] }).map((j) => j.id),'
+            "}));"
+        )
+        self.assertEqual(result["byQuery"], ["blognone_2"])
+        self.assertEqual(result["byRole"], ["blognone_2"])
+        self.assertEqual(result["bySource"], ["jobthai_1", "jobthai_3"])
+        self.assertEqual(result["bySalary"], ["jobthai_1", "jobthai_3"])
+        self.assertEqual(result["bySkills"], ["jobthai_1", "jobthai_3"])
+
+    def test_rank_matching_jobs_excludes_zero_match_and_sorts_by_match_then_date(self):
+        jobs = [
+            {
+                "id": "job_old_100",
+                "title": "Backend Engineer",
+                "company": "Old Co",
+                "url": "https://www.jobthai.com/en/company/job/1",
+                "source": "JobThai",
+                "location": "Bangkok",
+                "salaryText": None,
+                "minSalary": None,
+                "maxSalary": None,
+                "currency": None,
+                "postedAt": "2026-11-15T00:00:00Z",
+                "experienceLevel": "Junior",
+                "role": "Backend",
+                "skills": ["Python", "SQL"],
+            },
+            {
+                "id": "job_new_100",
+                "title": "Python Backend",
+                "company": "New Co",
+                "url": "https://jobs.blognone.com/job/2",
+                "source": "Blognone",
+                "location": "Bangkok",
+                "salaryText": "45,000 THB",
+                "minSalary": 45000,
+                "maxSalary": 45000,
+                "currency": "THB",
+                "postedAt": "2026-12-01T00:00:00Z",
+                "experienceLevel": "Junior",
+                "role": "Backend",
+                "skills": ["Python", "SQL"],
+            },
+            {
+                "id": "job_half_50",
+                "title": "Full Stack Dev",
+                "company": "Half Co",
+                "url": "https://www.jobthai.com/en/company/job/3",
+                "source": "JobThai",
+                "location": "Bangkok",
+                "salaryText": None,
+                "minSalary": None,
+                "maxSalary": None,
+                "currency": None,
+                "postedAt": "2026-12-02T00:00:00Z",
+                "experienceLevel": "Junior",
+                "role": "Full-Stack",
+                "skills": ["Python", "React"],
+            },
+            {
+                "id": "job_zero",
+                "title": "iOS Developer",
+                "company": "Zero Co",
+                "url": "https://www.jobthai.com/en/company/job/4",
+                "source": "JobThai",
+                "location": "Bangkok",
+                "salaryText": None,
+                "minSalary": None,
+                "maxSalary": None,
+                "currency": None,
+                "postedAt": "2026-12-03T00:00:00Z",
+                "experienceLevel": "Junior",
+                "role": "Other",
+                "skills": ["Swift"],
+            },
+        ]
+        result = self._run_market_helper(
+            f"const jobs = {json.dumps(jobs)};\n"
+            'console.log(JSON.stringify(mh.rankMatchingJobs(jobs, ["Python", "SQL"])));'
+        )
+        self.assertEqual([r["id"] for r in result], ["job_new_100", "job_old_100", "job_half_50"])
+        self.assertEqual(result[0]["matchPercentage"], 100)
+        self.assertEqual(result[2]["matchPercentage"], 50)
+        self.assertEqual(result[2]["matchedSkills"], ["Python"])
+        self.assertEqual(result[2]["missingSkills"], ["React"])
+
+
+FORMAT_TS_FILE = WEB_SRC / "lib" / "format.ts"
+HOME_PAGE_FILE = WEB_SRC / "app" / "page.tsx"
+BLUEPRINT_CATALOG_FILE = WEB_SRC / "components" / "BlueprintCatalog.tsx"
+BLUEPRINT_READER_FILE = WEB_SRC / "components" / "BlueprintReader.tsx"
+SCRAPER_CRON_FILE = ROOT / ".github" / "workflows" / "scraper_cron.yml"
+
+
+class TestHomeAndBlueprintUxHygiene(unittest.TestCase):
+    def test_navbar_and_home_remove_debug_jargon_and_keep_jobs_link(self):
+        navbar = NAVBAR_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("Obsidian Hub // V2", navbar)
+        self.assertRegex(navbar, r"""href:\s*["']/jobs["']""")
+
+        home = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("TECH INGESTION ENGINE", home)
+        self.assertNotIn("distributed locking", home)
+
+        catalog = BLUEPRINT_CATALOG_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("Gemini Synthesis", catalog)
+        self.assertNotIn("Curated Archetype", catalog)
+        self.assertNotIn("Spec View", catalog)
+        self.assertIn("View Blueprint", catalog)
+        self.assertIn("Cloud & DevOps", catalog)
+
+    def test_blueprint_reader_fixes_pre_nesting_and_removes_duplicate_jargon(self):
+        reader = BLUEPRINT_READER_FILE.read_text(encoding="utf-8")
+        self.assertRegex(reader, r"\bpre\s*\(\s*\{?\s*children")
+        self.assertIn("stripBlueprintLeadMetadata", reader)
+        self.assertNotIn("Gemini 3.8 Flash (temperature 0.2)", reader)
+        self.assertNotIn("Curated Archetype (Offline Fallback)", reader)
+        self.assertNotIn("Spec Identifier", reader)
+        self.assertNotIn(">Spec<", reader)
+        self.assertIn("Copy Markdown", reader)
+        self.assertIn(">Copy<", reader)
+
+    def test_blueprint_reader_links_to_jobs_and_analytics_with_section_explainers(self):
+        reader = BLUEPRINT_READER_FILE.read_text(encoding="utf-8")
+        self.assertIn("/jobs?skills=", reader)
+        self.assertIn('href="/analytics"', reader)
+        lowered = reader.lower()
+        for heading in (
+            "system boundary",
+            "walking skeleton",
+            "contracts",
+            "failure modes & recovery",
+        ):
+            self.assertIn(heading, lowered)
+
+    def test_scraper_cron_uses_node24_action_versions_and_jobthai_source(self):
+        workflow = SCRAPER_CRON_FILE.read_text(encoding="utf-8")
+        self.assertIn("actions/checkout@v6", workflow)
+        self.assertIn("actions/cache/restore@v5", workflow)
+        self.assertIn("actions/cache/save@v5", workflow)
+        self.assertIn("astral-sh/setup-uv@v7", workflow)
+        self.assertIn("--sources jobthai", workflow)
+
+
+class TestFormatHelpersBehavior(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        major = _node_major_version()
+        if major is None or major < 24:
+            raise unittest.SkipTest(
+                f"Node.js >= 24 required to execute TypeScript module directly (found: {major})"
+            )
+
+    def _run_format_helper(self, script_body: str) -> object:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            mts_file = tmp_path / "format.mts"
+            mts_file.write_text(
+                FORMAT_TS_FILE.read_text(encoding="utf-8"),
+                encoding="utf-8",
+            )
+            runner = tmp_path / "run.mjs"
+            runner.write_text(
+                f'import * as fmt from {json.dumps(mts_file.as_uri())};\n{script_body}\n',
+                encoding="utf-8",
+            )
+            env = {**os.environ, "TZ": "Asia/Bangkok"}
+            proc = subprocess.run(
+                ["node", str(runner)],
+                capture_output=True,
+                text=True,
+                timeout=30,
+                encoding="utf-8",
+                env=env,
+            )
+            self.assertEqual(
+                proc.returncode,
+                0,
+                f"Node exited with {proc.returncode}: {proc.stderr}",
+            )
+            lines = [line for line in proc.stdout.splitlines() if line.strip()]
+            self.assertTrue(lines, f"No stdout from node; stderr={proc.stderr!r}")
+            return json.loads(lines[-1])
+
+    def test_format_date_uses_utc_deterministically_for_iso_and_sqlite_timestamps(self):
+        result = self._run_format_helper(
+            'console.log(JSON.stringify({'
+            'sqlite: fmt.formatDate("2026-11-30 18:30:00"),'
+            'iso: fmt.formatDate("2026-11-30T18:30:00Z"),'
+            'empty: fmt.formatDate("")'
+            '}));'
+        )
+        self.assertEqual(result["sqlite"], "Nov 30, 2026")
+        self.assertEqual(result["iso"], "Nov 30, 2026")
+        self.assertEqual(result["empty"], "Recent")
+
+    def test_classify_blueprint_category_covers_devops_and_all_six_roles(self):
+        roles = [
+            "DevOps / Cloud / Platform Engineer",
+            "Backend Engineer",
+            "Frontend Engineer",
+            "Fullstack Engineer",
+            "Data Engineer / Data Analyst",
+            "AI / ML / Computer Vision Engineer",
+            "Systems Integration Specialist",
+        ]
+        result = self._run_format_helper(
+            f"const roles = {json.dumps(roles)};\n"
+            "console.log(JSON.stringify(roles.map((r) => fmt.classifyBlueprintCategory(r))));"
+        )
+        self.assertEqual(
+            result,
+            [
+                "CLOUD_DEVOPS",
+                "BACKEND",
+                "FULLSTACK",
+                "FULLSTACK",
+                "DATA_AI",
+                "DATA_AI",
+                "BACKEND",
+            ],
+        )
+
+    def test_strip_blueprint_lead_metadata_removes_frontmatter_h1_and_lead_blockquote_only(self):
+        sample = (
+            '---\ntitle: "Test"\nrole: "Backend Engineer"\n---\n\n'
+            "# Test Blueprint\n\n"
+            "> **Role:** Backend Engineer\n"
+            "> **Domain:** FinTech\n"
+            "> **Difficulty:** Beginner\n"
+            "> **Stack:** Python, Docker\n"
+            "> **Provenance:** Gemini 3.8 Flash (LLM)\n\n"
+            "## Core Problem\n\n"
+            "Build idempotent endpoints.\n\n"
+            "> Note: Keep this body callout.\n"
+        )
+        result = self._run_format_helper(
+            f"const md = {json.dumps(sample)};\n"
+            "console.log(JSON.stringify(fmt.stripBlueprintLeadMetadata(md)));"
+        )
+        self.assertNotIn('title: "Test"', result)
+        self.assertNotIn("# Test Blueprint", result)
+        self.assertNotIn("**Provenance:**", result)
+        self.assertTrue(result.startswith("## Core Problem"))
+        self.assertIn("> Note: Keep this body callout.", result)
 
 
 if __name__ == "__main__":

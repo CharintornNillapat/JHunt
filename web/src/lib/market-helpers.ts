@@ -1110,3 +1110,269 @@ export function dedupeProjects<T extends { id: number; title: string; created_at
   }
   return kept;
 }
+
+export type JobSourceLabel = "JobThai" | "Blognone" | "JobsDB" | "Other";
+
+export function sanitizeExternalUrl(rawUrl: string | null | undefined): string | null {
+  const trimmed = (rawUrl ?? "").trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === "https:" || parsed.protocol === "http:") {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function normalizeJobSource(
+  source: string | null | undefined,
+  jobId?: string | null
+): JobSourceLabel {
+  const srcLower = (source ?? "").trim().toLowerCase();
+  if (srcLower === "jobthai") return "JobThai";
+  if (srcLower === "blognone") return "Blognone";
+  if (srcLower === "jobsdb") return "JobsDB";
+
+  const idLower = (jobId ?? "").trim().toLowerCase();
+  if (idLower.startsWith("jobthai_")) return "JobThai";
+  if (idLower.startsWith("blognone_")) return "Blognone";
+  if (idLower.startsWith("jobsdb_")) return "JobsDB";
+  return "Other";
+}
+
+export interface JobPostingItem {
+  id: string;
+  title: string;
+  company: string;
+  url: string | null;
+  source: JobSourceLabel;
+  location: string | null;
+  salaryText: string | null;
+  minSalary: number | null;
+  maxSalary: number | null;
+  currency: string | null;
+  postedAt: string | null;
+  experienceLevel: string | null;
+  role: MarketRole;
+  skills: string[];
+}
+
+export interface MatchedJobItem {
+  id: string;
+  title: string;
+  company: string;
+  url: string | null;
+  source: JobSourceLabel;
+  location: string | null;
+  minSalary: number | null;
+  maxSalary: number | null;
+  currency: string | null;
+  postedAt: string | null;
+  role: MarketRole;
+  matchedSkills: string[];
+  missingSkills: string[];
+  matchPercentage: number;
+}
+
+export interface JobFilterOptions {
+  query?: string;
+  role?: string;
+  source?: string;
+  skills?: readonly string[];
+  salaryOnly?: boolean;
+}
+
+export function parseSkillsQueryParam(
+  rawSkills: string | readonly string[] | null | undefined,
+  rawSkill?: string | readonly string[] | null | undefined
+): string[] {
+  const rawTokens: string[] = [];
+  const collect = (val: string | readonly string[] | null | undefined) => {
+    if (!val) return;
+    if (typeof val === "string") {
+      for (const part of val.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) rawTokens.push(trimmed);
+      }
+    } else {
+      for (const entry of val) {
+        for (const part of String(entry ?? "").split(",")) {
+          const trimmed = part.trim();
+          if (trimmed) rawTokens.push(trimmed);
+        }
+      }
+    }
+  };
+
+  collect(rawSkills);
+  collect(rawSkill);
+
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const token of rawTokens) {
+    const { canonical, lower } = canonicalizeSkill(token);
+    if (!lower || seen.has(lower)) continue;
+    seen.add(lower);
+    result.push(canonical);
+    if (result.length >= 15) break;
+  }
+  return result;
+}
+
+export function filterJobPostings(
+  jobs: readonly JobPostingItem[],
+  filters: JobFilterOptions
+): JobPostingItem[] {
+  const queryLower = (filters.query ?? "").trim().toLowerCase();
+  const roleFilter = (filters.role ?? "").trim();
+  const sourceFilterLower = (filters.source ?? "").trim().toLowerCase();
+  const salaryOnly = Boolean(filters.salaryOnly);
+
+  const requestedLowerSet = new Set<string>();
+  if (filters.skills && filters.skills.length > 0) {
+    for (const raw of filters.skills) {
+      const { lower } = canonicalizeSkill(raw);
+      if (lower) requestedLowerSet.add(lower);
+    }
+  }
+
+  const matchedWithScore: Array<{ job: JobPostingItem; skillHits: number }> = [];
+
+  for (const job of jobs) {
+    if (roleFilter && roleFilter !== "All" && job.role !== roleFilter) {
+      continue;
+    }
+    if (
+      sourceFilterLower &&
+      sourceFilterLower !== "all" &&
+      job.source.toLowerCase() !== sourceFilterLower
+    ) {
+      continue;
+    }
+    if (salaryOnly) {
+      const curr = (job.currency ?? "").trim().toUpperCase();
+      const hasThb =
+        curr === "THB" && ((job.minSalary ?? 0) > 0 || (job.maxSalary ?? 0) > 0);
+      if (!hasThb) continue;
+    }
+    if (queryLower) {
+      const haystackTitle = job.title.toLowerCase();
+      const haystackCompany = job.company.toLowerCase();
+      const haystackLocation = (job.location ?? "").toLowerCase();
+      const haystackSkills = job.skills.some((s) => s.toLowerCase().includes(queryLower));
+      if (
+        !haystackTitle.includes(queryLower) &&
+        !haystackCompany.includes(queryLower) &&
+        !haystackLocation.includes(queryLower) &&
+        !haystackSkills
+      ) {
+        continue;
+      }
+    }
+
+    let skillHits = 0;
+    if (requestedLowerSet.size > 0) {
+      const seenJobLower = new Set<string>();
+      for (const s of job.skills) {
+        const { lower } = canonicalizeSkill(s);
+        if (lower && !seenJobLower.has(lower)) {
+          seenJobLower.add(lower);
+          if (requestedLowerSet.has(lower)) {
+            skillHits += 1;
+          }
+        }
+      }
+      if (skillHits === 0) continue;
+    }
+
+    matchedWithScore.push({ job, skillHits });
+  }
+
+  if (requestedLowerSet.size > 0) {
+    matchedWithScore.sort((a, b) => {
+      if (b.skillHits !== a.skillHits) return b.skillHits - a.skillHits;
+      const dateCmp = String(b.job.postedAt ?? "").localeCompare(
+        String(a.job.postedAt ?? "")
+      );
+      if (dateCmp !== 0) return dateCmp;
+      return String(b.job.id).localeCompare(String(a.job.id));
+    });
+  }
+
+  return matchedWithScore.map((item) => item.job);
+}
+
+export function rankMatchingJobs(
+  jobs: readonly JobPostingItem[],
+  userSkills: readonly string[],
+  limit = 6
+): MatchedJobItem[] {
+  const userLowerSet = new Set<string>();
+  for (const raw of userSkills) {
+    const { lower } = canonicalizeSkill(raw);
+    if (lower) userLowerSet.add(lower);
+  }
+  if (userLowerSet.size === 0 || limit <= 0) {
+    return [];
+  }
+
+  const ranked: MatchedJobItem[] = [];
+  for (const job of jobs) {
+    if (!job.skills || job.skills.length === 0) continue;
+
+    const seenSkills = new Set<string>();
+    const matchedSkills: string[] = [];
+    const missingSkills: string[] = [];
+
+    for (const rawSkill of job.skills) {
+      const { canonical, lower } = canonicalizeSkill(rawSkill);
+      if (!lower || seenSkills.has(lower)) continue;
+      seenSkills.add(lower);
+      if (userLowerSet.has(lower)) {
+        matchedSkills.push(canonical);
+      } else {
+        missingSkills.push(canonical);
+      }
+    }
+
+    if (matchedSkills.length === 0 || seenSkills.size === 0) continue;
+
+    const matchPercentage = Math.round(
+      (matchedSkills.length / seenSkills.size) * 100
+    );
+
+    ranked.push({
+      id: job.id,
+      title: job.title,
+      company: job.company,
+      url: job.url,
+      source: job.source,
+      location: job.location,
+      minSalary: job.minSalary,
+      maxSalary: job.maxSalary,
+      currency: job.currency,
+      postedAt: job.postedAt,
+      role: job.role,
+      matchedSkills,
+      missingSkills,
+      matchPercentage,
+    });
+  }
+
+  ranked.sort((a, b) => {
+    if (b.matchPercentage !== a.matchPercentage) {
+      return b.matchPercentage - a.matchPercentage;
+    }
+    if (b.matchedSkills.length !== a.matchedSkills.length) {
+      return b.matchedSkills.length - a.matchedSkills.length;
+    }
+    const dateCmp = String(b.postedAt ?? "").localeCompare(String(a.postedAt ?? ""));
+    if (dateCmp !== 0) return dateCmp;
+    return String(b.id).localeCompare(String(a.id));
+  });
+
+  return ranked.slice(0, limit);
+}

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion } from "framer-motion";
-import { Terminal, BarChart3, Layers } from "lucide-react";
+import { Terminal, BarChart3, Briefcase, Layers } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 function GithubIcon({ className }: { className?: string }) {
@@ -24,6 +24,7 @@ export default function Navbar() {
 
   const navItems = [
     { href: "/", label: "Blueprints", icon: Layers },
+    { href: "/jobs", label: "Jobs", icon: Briefcase },
     { href: "/analytics", label: "Market Analytics", icon: BarChart3 },
   ];
 
@@ -39,14 +40,9 @@ export default function Navbar() {
             <div className="h-9 w-9 rounded-lg bg-gradient-to-tr from-cyan-500 via-sky-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-cyan-500/20 group-hover:scale-[1.03] active:scale-95 transition-transform duration-200 ease-out">
               <Terminal className="h-4.5 w-4.5 text-white" />
             </div>
-            <div className="flex flex-col">
-              <span className="font-bold text-base tracking-tight bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
-                JHunt
-              </span>
-              <span className="text-[10px] tracking-wider font-mono text-zinc-500 uppercase -mt-0.5">
-                Obsidian Hub // V2
-              </span>
-            </div>
+            <span className="font-bold text-base tracking-tight bg-gradient-to-r from-white via-zinc-200 to-zinc-400 bg-clip-text text-transparent">
+              JHunt
+            </span>
           </Link>
 
           {/* Navigation Links with animated active pill (functional on mobile and desktop) */}

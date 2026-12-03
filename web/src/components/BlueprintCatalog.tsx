@@ -15,7 +15,12 @@ import {
 } from "lucide-react";
 
 import type { GeneratedProject } from "@/lib/turso";
-import { formatDate, parseTechStack } from "@/lib/format";
+import {
+  classifyBlueprintCategory,
+  formatDate,
+  parseTechStack,
+  type BlueprintCategory,
+} from "@/lib/format";
 import { cn } from "@/lib/utils";
 import SpotlightCard from "@/components/SpotlightCard";
 
@@ -23,13 +28,14 @@ interface BlueprintCatalogProps {
   initialProjects: GeneratedProject[];
 }
 
-type RoleCategory = "ALL" | "BACKEND" | "DATA_AI" | "FULLSTACK";
+type RoleCategory = "ALL" | BlueprintCategory;
 
 const CATEGORIES: { id: RoleCategory; label: string }[] = [
-  { id: "ALL", label: "All Architectures" },
+  { id: "ALL", label: "All" },
   { id: "BACKEND", label: "Backend & Systems" },
-  { id: "DATA_AI", label: "Data & ML Pipelines" },
-  { id: "FULLSTACK", label: "Full-Stack & Web" },
+  { id: "FULLSTACK", label: "Full-Stack & Frontend" },
+  { id: "DATA_AI", label: "Data & AI/ML" },
+  { id: "CLOUD_DEVOPS", label: "Cloud & DevOps" },
 ];
 
 export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogProps) {
@@ -40,18 +46,17 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   const categoryCounts = useMemo(() => {
-    return {
+    const counts: Record<RoleCategory, number> = {
       ALL: initialProjects.length,
-      BACKEND: initialProjects.filter((p) => p.role.toLowerCase().includes("backend")).length,
-      DATA_AI: initialProjects.filter((p) => {
-        const r = p.role.toLowerCase();
-        return r.includes("data") || r.includes("ai") || r.includes("ml") || r.includes("analyst");
-      }).length,
-      FULLSTACK: initialProjects.filter((p) => {
-        const r = p.role.toLowerCase();
-        return r.includes("full") || r.includes("front") || r.includes("web");
-      }).length,
+      BACKEND: 0,
+      FULLSTACK: 0,
+      DATA_AI: 0,
+      CLOUD_DEVOPS: 0,
     };
+    for (const p of initialProjects) {
+      counts[classifyBlueprintCategory(p.role)] += 1;
+    }
+    return counts;
   }, [initialProjects]);
 
   useEffect(() => {
@@ -93,23 +98,9 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
 
   const filteredProjects = useMemo(() => {
     return initialProjects.filter((project) => {
-      // Category filter
-      const roleLower = project.role.toLowerCase();
-      let matchesCategory = true;
-      if (selectedCategory === "BACKEND") {
-        matchesCategory = roleLower.includes("backend");
-      } else if (selectedCategory === "DATA_AI") {
-        matchesCategory =
-          roleLower.includes("data") ||
-          roleLower.includes("ai") ||
-          roleLower.includes("ml") ||
-          roleLower.includes("analyst");
-      } else if (selectedCategory === "FULLSTACK") {
-        matchesCategory =
-          roleLower.includes("full") ||
-          roleLower.includes("front") ||
-          roleLower.includes("web");
-      }
+      const matchesCategory =
+        selectedCategory === "ALL" ||
+        classifyBlueprintCategory(project.role) === selectedCategory;
 
       // Search filter
       const q = searchQuery.toLowerCase().trim();
@@ -117,7 +108,8 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
         !q ||
         project.title.toLowerCase().includes(q) ||
         project.tech_stack.toLowerCase().includes(q) ||
-        project.domain.toLowerCase().includes(q);
+        project.domain.toLowerCase().includes(q) ||
+        project.role.toLowerCase().includes(q);
 
       // Tech tag filter
       const matchesTech =
@@ -132,14 +124,12 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
 
   return (
     <div className="w-full space-y-6">
-      {/* Screen Reader Announcement for Filter Changes */}
-      <div className="sr-only" aria-live="polite">
-        Showing {filteredProjects.length} of {initialProjects.length} architecture blueprints
-      </div>
-
-      {/* Telemetry Counter */}
+      {/* Blueprint Counter */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 select-none">
-        <div className="flex items-center gap-2 text-xs font-mono text-zinc-400">
+        <div
+          className="flex items-center gap-2 text-xs font-mono text-zinc-400"
+          aria-live="polite"
+        >
           <span className="h-1.5 w-1.5 rounded-full bg-cyan-400" />
           <span>Showing</span>
           <span className="font-semibold text-zinc-200 tabular-nums">{filteredProjects.length}</span>
@@ -159,9 +149,11 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
             return (
               <button
                 key={tab.id}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => setSelectedCategory(tab.id)}
                 className={cn(
-                  "relative px-3 sm:px-3.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-all duration-150 active:scale-95 flex items-center gap-1.5",
+                  "relative px-3 sm:px-3.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-all duration-150 active:scale-95 flex items-center gap-1.5 min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400",
                   isActive ? "text-cyan-300" : "text-zinc-400 hover:text-zinc-200"
                 )}
               >
@@ -216,16 +208,15 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
               onBlur={() => setIsSearchFocused(false)}
               onChange={(e) => setSearchQuery(e.target.value)}
               aria-label="Filter by tech, domain, or role"
-              aria-keyshortcuts="/"
               placeholder="Filter by tech, domain, or role..."
               className={cn(
-                "w-full bg-zinc-900/80 border rounded-lg pl-9 pr-10 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-500 transition-all duration-150 focus:outline-none min-h-[36px]",
+                "w-full bg-zinc-900/80 border rounded-lg pl-9 pr-9 py-1.5 text-xs text-zinc-200 placeholder:text-zinc-500 transition-all duration-150 focus:outline-none min-h-[38px]",
                 isSearchFocused
                   ? "border-cyan-500/60 ring-2 ring-cyan-500/20 shadow-lg shadow-cyan-950/30 bg-zinc-900"
                   : "border-white/[0.08] hover:border-white/[0.14]"
               )}
             />
-            {searchQuery ? (
+            {searchQuery && (
               <button
                 type="button"
                 onClick={() => {
@@ -237,10 +228,6 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
               >
                 <X className="h-3 w-3" />
               </button>
-            ) : (
-              <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-zinc-800 text-zinc-400 border border-white/[0.08] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none select-none">
-                /
-              </kbd>
             )}
           </div>
         </div>
@@ -302,10 +289,6 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
           >
             {filteredProjects.map((project, index) => {
               const techStack = parseTechStack(project.tech_stack);
-              const specHash = `SPEC-${project.id
-                .toString(16)
-                .padStart(4, "0")
-                .toUpperCase()}`;
 
               return (
                 <motion.div
@@ -319,7 +302,7 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
                 >
                   <SpotlightCard className="h-full p-6 flex flex-col justify-between hover:border-cyan-500/40 hover:-translate-y-0.5 transition-all duration-300">
                     <div>
-                      {/* Header: Role Badge + Provenance Badge + Spec ID */}
+                      {/* Header: Role Badge + Guide Source Badge */}
                       <div className="flex items-center justify-between gap-2 mb-3.5">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded text-[11px] font-medium bg-cyan-950/80 border border-cyan-800/60 text-cyan-300">
@@ -327,27 +310,22 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
                           </span>
                           {project.provenance === "fallback" ? (
                             <span
-                              title="Curated offline fallback specification"
-                              aria-label="Provenance: Curated Archetype"
+                              title="Curated starter blueprint"
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-amber-950/60 border border-amber-600/40 text-amber-300"
                             >
                               <BookmarkCheck className="h-3 w-3 text-amber-400" />
-                              <span>Curated Archetype</span>
+                              <span>Starter Guide</span>
                             </span>
                           ) : (
                             <span
-                              title="Synthesized by Gemini 3.8 Flash from Thailand job postings"
-                              aria-label="Provenance: Gemini Synthesis"
+                              title="Generated from active Thailand job postings"
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-cyan-950/60 border border-cyan-500/30 text-cyan-300"
                             >
                               <Sparkles className="h-3 w-3 text-cyan-400" />
-                              <span>Gemini Synthesis</span>
+                              <span>Market-Based</span>
                             </span>
                           )}
                         </div>
-                        <span className="font-mono text-[10px] text-zinc-500 tracking-wider shrink-0">
-                          #{specHash}
-                        </span>
                       </div>
 
                       {/* Blueprint Title */}
@@ -415,7 +393,7 @@ export default function BlueprintCatalog({ initialProjects }: BlueprintCatalogPr
                         href={`/blueprints/${project.id}`}
                         className="inline-flex items-center gap-1 text-cyan-400 font-medium hover:translate-x-0.5 transition-transform"
                       >
-                        <span>Spec View</span>
+                        <span>View Blueprint</span>
                         <ArrowRight className="h-3.5 w-3.5" />
                       </Link>
                     </div>

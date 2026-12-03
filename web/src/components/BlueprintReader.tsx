@@ -6,7 +6,8 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   ArrowLeft,
-  BookmarkCheck,
+  ArrowUpRight,
+  BarChart3,
   Briefcase,
   Calendar,
   Check,
@@ -14,18 +15,24 @@ import {
   Code2,
   Copy,
   Download,
-  Gauge,
   Hash,
-  Keyboard,
   List,
   Printer,
   Share2,
-  Sparkles,
-  X,
 } from "lucide-react";
 import type { GeneratedProject } from "@/lib/turso";
-import { formatDate, parseTechStack } from "@/lib/format";
+import { formatDate, parseTechStack, stripBlueprintLeadMetadata } from "@/lib/format";
 import { cn } from "@/lib/utils";
+
+const SECTION_EXPLAINERS: Record<string, string> = {
+  "system boundary": "What this project includes and where external services start.",
+  "walking skeleton": "The smallest end-to-end steps to build and run first.",
+  contracts: "Key API endpoints, inputs, and outputs your app should guarantee.",
+  "failure modes & recovery":
+    "Common real-world bugs and how your code should handle them safely.",
+  "acceptance tests":
+    "Concrete checks to verify your project works before putting it on your resume.",
+};
 
 interface BlueprintReaderProps {
   project: GeneratedProject;
@@ -116,7 +123,7 @@ function CodeBlockComponent({
             <span className="h-2.5 w-2.5 rounded-full bg-[#10b981]" />
           </div>
           <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider ml-2">
-            {language || "SPEC // CONFIG"}
+            {language || "CODE"}
           </span>
           <span className="text-[10px] font-mono text-zinc-400 px-2 py-0.5 rounded bg-zinc-800/80 border border-white/[0.06]">
             {lineCount} {lineCount === 1 ? "line" : "lines"}
@@ -162,52 +169,8 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
   const [copiedShare, setCopiedShare] = useState(false);
   const [copiedSectionId, setCopiedSectionId] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string>("");
-  const [isShortcutsOpen, setIsShortcutsOpen] = useState(false);
 
   const techStack = parseTechStack(project.tech_stack);
-  const specHash = `SPEC-${project.id
-    .toString(16)
-    .padStart(4, "0")
-    .toUpperCase()}`;
-
-  // Global keyboard shortcuts: '?' toggles help dialog, 'p'/'P' prints, 'Escape' closes modal
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const activeEl = document.activeElement;
-      if (
-        activeEl &&
-        (activeEl.tagName === "INPUT" ||
-          activeEl.tagName === "TEXTAREA" ||
-          (activeEl as HTMLElement).isContentEditable)
-      ) {
-        return;
-      }
-
-      if (e.key === "?") {
-        e.preventDefault();
-        setIsShortcutsOpen((prev) => !prev);
-        return;
-      }
-
-      if (e.key === "Escape") {
-        if (isShortcutsOpen) {
-          e.preventDefault();
-          setIsShortcutsOpen(false);
-        }
-        return;
-      }
-
-      if ((e.key === "p" || e.key === "P") && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (!isShortcutsOpen) {
-          e.preventDefault();
-          window.print();
-        }
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isShortcutsOpen]);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -280,11 +243,8 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
     URL.revokeObjectURL(url);
   };
 
-  // P1-1: Strip YAML frontmatter and duplicate initial H1 title
   const cleanMarkdown = useMemo(() => {
-    return (project.spec_markdown || "")
-      .replace(/^---\n[\s\S]*?\n---\n+/, "")
-      .replace(/^# .*\n+/, "");
+    return stripBlueprintLeadMetadata(project.spec_markdown || "");
   }, [project.spec_markdown]);
 
   const headings = useMemo<TocHeading[]>(() => {
@@ -356,6 +316,9 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
+          pre({ children }) {
+            return <>{children}</>;
+          },
           code(props) {
             const { children, className, ...rest } = props;
             const match = /language-(\w+)/.exec(className || "");
@@ -420,28 +383,39 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
           h2(props) {
             const headingText = getNodeText(props.children);
             const id = slugify(headingText) || "section";
+            const explainer = SECTION_EXPLAINERS[headingText.trim().toLowerCase()];
             return (
-              <h2
-                id={id}
-                className="group relative scroll-mt-32 text-xl sm:text-2xl font-semibold tracking-tight text-zinc-100 pb-2 border-b border-white/[0.06] mt-8 mb-3"
-              >
-                <span className="flex items-center justify-between gap-3">
-                  <span>{props.children}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleCopySectionLink(id)}
-                    aria-label={`Copy link to section: ${headingText}`}
-                    title="Copy link to section"
-                    className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:scale-90 transition-all p-1 text-zinc-500 hover:text-cyan-400 rounded min-h-[44px] min-w-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 print:hidden"
-                  >
-                    {copiedSectionId === id ? (
-                      <Check className="h-4 w-4 text-emerald-400" />
-                    ) : (
-                      <Hash className="h-4 w-4" />
-                    )}
-                  </button>
-                </span>
-              </h2>
+              <div>
+                <h2
+                  id={id}
+                  className={cn(
+                    "group relative scroll-mt-32 text-xl sm:text-2xl font-semibold tracking-tight text-zinc-100 pb-2 border-b border-white/[0.06] mt-8",
+                    explainer ? "mb-1.5" : "mb-3"
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-3">
+                    <span>{props.children}</span>
+                    <button
+                      type="button"
+                      onClick={() => handleCopySectionLink(id)}
+                      aria-label={`Copy link to section: ${headingText}`}
+                      title="Copy link to section"
+                      className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 active:scale-90 transition-all p-1 text-zinc-500 hover:text-cyan-400 rounded min-h-[44px] min-w-[44px] flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 print:hidden"
+                    >
+                      {copiedSectionId === id ? (
+                        <Check className="h-4 w-4 text-emerald-400" />
+                      ) : (
+                        <Hash className="h-4 w-4" />
+                      )}
+                    </button>
+                  </span>
+                </h2>
+                {explainer && (
+                  <p className="text-xs text-zinc-400 font-sans mb-3 mt-0 leading-relaxed">
+                    {explainer}
+                  </p>
+                )}
+              </div>
             );
           },
           h3(props) {
@@ -538,16 +512,12 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Link
               href="/"
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-cyan-400 transition-colors group shrink-0"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-400 hover:text-cyan-400 transition-colors group shrink-0 min-h-[36px]"
             >
               <ArrowLeft className="h-3.5 w-3.5 transform group-hover:-translate-x-1 transition-transform" />
               <span className="hidden sm:inline">Back to Catalog</span>
               <span className="sm:hidden">Catalog</span>
             </Link>
-            <span className="text-zinc-600 hidden sm:inline">/</span>
-            <span className="font-mono text-xs text-zinc-500 hidden sm:inline">
-              #{specHash}
-            </span>
           </div>
 
           {/* Quick-Action Buttons */}
@@ -573,6 +543,7 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
 
             <button
               onClick={handleCopySpec}
+              aria-label="Copy blueprint markdown"
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-mono font-medium whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/[0.08] active:scale-[0.97] transition-all duration-150 min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 print:hidden shrink-0"
             >
               {copiedSpec ? (
@@ -583,8 +554,8 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
               ) : (
                 <>
                   <Copy className="h-3.5 w-3.5 text-zinc-400" />
-                  <span className="hidden sm:inline">Copy Raw Spec</span>
-                  <span className="sm:hidden">Spec</span>
+                  <span className="hidden sm:inline">Copy Markdown</span>
+                  <span className="sm:hidden">Copy</span>
                 </>
               )}
             </button>
@@ -601,22 +572,12 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
             <button
               onClick={() => window.print()}
               className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-mono font-medium whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 text-zinc-300 hover:text-white border border-white/[0.08] active:scale-[0.97] transition-all duration-150 min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 print:hidden shrink-0"
-              title="Print or save as PDF (P or Ctrl+P)"
+              title="Print or save as PDF"
               aria-label="Print blueprint or save as PDF"
             >
               <Printer className="h-3.5 w-3.5 text-zinc-400" />
               <span className="hidden sm:inline">Print / PDF</span>
               <span className="sm:hidden">Print</span>
-            </button>
-
-            <button
-              onClick={() => setIsShortcutsOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-lg text-xs font-mono font-medium whitespace-nowrap bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-white border border-white/[0.08] active:scale-[0.97] transition-all duration-150 min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-950 print:hidden shrink-0"
-              title="Keyboard shortcuts (?)"
-              aria-label="Open keyboard shortcuts cheat sheet"
-            >
-              <Keyboard className="h-3.5 w-3.5 text-zinc-400" />
-              <span className="hidden md:inline text-[11px] px-1 py-0.5 rounded bg-zinc-800 border border-white/[0.06] text-cyan-400 font-mono">?</span>
             </button>
           </div>
         </div>
@@ -633,39 +594,16 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
         </div>
       </header>
 
-      {/* 3. Hero & Metadata HUD */}
+      {/* 3. Hero & Project Summary */}
       <section className="border-b border-white/[0.07] bg-gradient-to-b from-[#0d0e12]/60 to-[#08080a] py-10 sm:py-12">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* Top Badges */}
+          {/* Top Role & Date Row */}
           <div className="flex flex-wrap items-center gap-2 mb-4">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-cyan-950/80 border border-cyan-800/60 text-cyan-300">
               <Briefcase className="h-3 w-3 text-cyan-400" />
               {project.role}
             </span>
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-zinc-900 border border-white/[0.08] text-zinc-400">
-              <Gauge className="h-3 w-3 text-sky-400" />
-              {project.difficulty || "Production Grade"}
-            </span>
-            {project.provenance === "fallback" ? (
-              <span
-                title="Curated offline fallback specification"
-                aria-label="Provenance: Curated Archetype"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-amber-950/60 border border-amber-600/40 text-amber-300"
-              >
-                <BookmarkCheck className="h-3 w-3 text-amber-400" />
-                <span>Curated Archetype</span>
-              </span>
-            ) : (
-              <span
-                title="Synthesized by Gemini 3.8 Flash from Thailand job postings"
-                aria-label="Provenance: Gemini Synthesis"
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-cyan-950/60 border border-cyan-500/30 text-cyan-300"
-              >
-                <Sparkles className="h-3 w-3 text-cyan-400" />
-                <span>Gemini Synthesis</span>
-              </span>
-            )}
-            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-500 font-mono ml-auto">
+            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400 font-mono ml-auto">
               <Calendar className="h-3.5 w-3.5" />
               {formatDate(project.created_at)}
             </span>
@@ -676,8 +614,8 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
             {project.title}
           </h1>
 
-          {/* Metadata Architecture HUD Bar */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 p-4 rounded-xl border border-white/[0.07] bg-[#0c0d12] font-mono text-xs">
+          {/* Consolidated Summary Bar */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-4 rounded-xl border border-white/[0.07] bg-[#0c0d12] font-mono text-xs">
             <div>
               <span className="text-[10px] text-zinc-500 uppercase block mb-1">
                 Target Role
@@ -688,66 +626,72 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
             </div>
             <div>
               <span className="text-[10px] text-zinc-500 uppercase block mb-1">
-                Domain Cluster
+                Domain
               </span>
               <span className="text-zinc-200 font-semibold truncate block">
-                {project.domain || "Enterprise Systems"}
+                {project.domain || "Tech"}
               </span>
             </div>
             <div>
               <span className="text-[10px] text-zinc-500 uppercase block mb-1">
-                Complexity
+                Difficulty
               </span>
               <span className="text-zinc-200 font-semibold block">
-                {project.difficulty || "P95 Staff"}
+                {project.difficulty || "Junior Friendly"}
               </span>
             </div>
             <div>
               <span className="text-[10px] text-zinc-500 uppercase block mb-1">
-                Generation Source
+                Published
               </span>
-              <span
-                className="text-zinc-200 font-semibold truncate block"
-                title={
-                  project.provenance === "fallback"
-                    ? "Curated Archetype (Offline Fallback)"
-                    : "Gemini 3.8 Flash (temperature 0.2)"
-                }
-              >
-                {project.provenance === "fallback"
-                  ? "Curated Archetype (Offline Fallback)"
-                  : "Gemini 3.8 Flash (temperature 0.2)"}
-              </span>
-            </div>
-            <div>
-              <span className="text-[10px] text-zinc-500 uppercase block mb-1">
-                Spec Identifier
-              </span>
-              <span className="text-cyan-400 font-semibold flex items-center gap-1">
-                <Hash className="h-3 w-3" />
-                {specHash}
+              <span className="text-zinc-200 font-semibold block">
+                {formatDate(project.created_at)}
               </span>
             </div>
           </div>
 
-          {/* Tech Stack Bar */}
-          {techStack.length > 0 && (
-            <div className="mt-4 pt-4 border-t border-white/[0.05] flex flex-wrap items-center gap-2">
-              <span className="text-xs font-mono text-zinc-500 flex items-center gap-1.5 mr-2">
-                <Code2 className="h-3.5 w-3.5 text-cyan-400" />
-                Production Stack:
-              </span>
-              {techStack.map((tech) => (
-                <span
-                  key={tech}
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-mono bg-zinc-900 border border-white/[0.08] text-cyan-300"
-                >
-                  <CheckCircle2 className="h-3 w-3 text-cyan-500" />
-                  {tech}
+          {/* Tech Stack + Job Market Handoff Links */}
+          <div className="mt-4 pt-4 border-t border-white/[0.05] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            {techStack.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs font-mono text-zinc-400 flex items-center gap-1.5 mr-1">
+                  <Code2 className="h-3.5 w-3.5 text-cyan-400" />
+                  Tech Stack:
                 </span>
-              ))}
+                {techStack.map((tech) => (
+                  <span
+                    key={tech}
+                    className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-xs font-mono bg-zinc-900 border border-white/[0.08] text-cyan-300"
+                  >
+                    <CheckCircle2 className="h-3 w-3 text-cyan-500" />
+                    {tech}
+                  </span>
+                ))}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0 print:hidden">
+              <Link
+                href={
+                  techStack.length > 0
+                    ? `/jobs?skills=${encodeURIComponent(techStack.slice(0, 6).join(","))}`
+                    : "/jobs"
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-cyan-950/80 hover:bg-cyan-900 border border-cyan-500/40 text-xs font-mono text-cyan-200 hover:text-white transition-colors min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+              >
+                <Briefcase className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Find Matching Jobs</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </Link>
+              <Link
+                href="/analytics"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 border border-white/[0.08] text-xs font-mono text-zinc-300 hover:text-cyan-300 transition-colors min-h-[36px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+              >
+                <BarChart3 className="h-3.5 w-3.5 text-zinc-400" />
+                <span>Market Analytics</span>
+              </Link>
             </div>
-          )}
+          </div>
         </div>
       </section>
 
@@ -856,107 +800,9 @@ export default function BlueprintReader({ project }: BlueprintReaderProps) {
       {/* Footer */}
       <footer className="border-t border-white/[0.07] bg-[#08080a] py-6 text-center text-xs text-zinc-500 font-mono print:hidden">
         <div className="max-w-4xl mx-auto px-4">
-          JHUNT ARCHITECTURE ENGINE &bull; PORTFOLIO ARCHITECTURE SPECIFICATION
+          JHunt Portfolio Blueprint
         </div>
       </footer>
-
-      {/* 5. Accessible Keyboard Shortcuts Modal Dialog */}
-      {isShortcutsOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md print:hidden"
-          onClick={() => setIsShortcutsOpen(false)}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="shortcuts-dialog-title"
-        >
-          <div
-            className="w-full max-w-md rounded-xl bg-zinc-900/95 border border-white/[0.12] shadow-2xl p-6 relative animate-in fade-in zoom-in-95 duration-150"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between pb-4 border-b border-white/[0.08]">
-              <div className="flex items-center gap-2">
-                <Keyboard className="h-5 w-5 text-cyan-400" />
-                <h2
-                  id="shortcuts-dialog-title"
-                  className="text-base font-semibold text-zinc-100 tracking-tight"
-                >
-                  Keyboard Shortcuts
-                </h2>
-              </div>
-              <button
-                onClick={() => setIsShortcutsOpen(false)}
-                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-zinc-800 border border-transparent hover:border-white/[0.06] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 min-h-[36px] min-w-[36px] flex items-center justify-center"
-                aria-label="Close keyboard shortcuts dialog"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="mt-4 space-y-3">
-              <div className="flex items-center justify-between py-1.5 border-b border-white/[0.04]">
-                <span className="text-xs text-zinc-300">Toggle shortcuts guide</span>
-                <kbd className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-zinc-800 text-cyan-300 border border-white/[0.12] shadow-sm">
-                  ?
-                </kbd>
-              </div>
-              <div className="flex items-center justify-between py-1.5 border-b border-white/[0.04]">
-                <span className="text-xs text-zinc-300">Print blueprint / Save PDF</span>
-                <div className="flex items-center gap-1">
-                  <kbd className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-zinc-800 text-cyan-300 border border-white/[0.12] shadow-sm">
-                    p
-                  </kbd>
-                  <span className="text-zinc-500 text-xs">/</span>
-                  <kbd className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-zinc-800 text-cyan-300 border border-white/[0.12] shadow-sm">
-                    Ctrl+P
-                  </kbd>
-                </div>
-              </div>
-              <div className="flex items-center justify-between py-1.5 border-b border-white/[0.04]">
-                <span className="text-xs text-zinc-300">Close modal dialog</span>
-                <kbd className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-zinc-800 text-cyan-300 border border-white/[0.12] shadow-sm">
-                  Esc
-                </kbd>
-              </div>
-              <div className="flex items-center justify-between py-1.5 border-b border-white/[0.04]">
-                <span className="text-xs text-zinc-300">Navigate interactive controls</span>
-                <div className="flex items-center gap-1">
-                  <kbd className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-zinc-800 text-cyan-300 border border-white/[0.12] shadow-sm">
-                    Tab
-                  </kbd>
-                  <span className="text-zinc-500 text-xs">/</span>
-                  <kbd className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-zinc-800 text-cyan-300 border border-white/[0.12] shadow-sm">
-                    Shift+Tab
-                  </kbd>
-                </div>
-              </div>
-              <div className="flex items-center justify-between py-1.5">
-                <span className="text-xs text-zinc-300">Toggle checklist / Trigger action</span>
-                <div className="flex items-center gap-1">
-                  <kbd className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-zinc-800 text-cyan-300 border border-white/[0.12] shadow-sm">
-                    Space
-                  </kbd>
-                  <span className="text-zinc-500 text-xs">/</span>
-                  <kbd className="px-2 py-0.5 text-xs font-mono font-semibold rounded bg-zinc-800 text-cyan-300 border border-white/[0.12] shadow-sm">
-                    Enter
-                  </kbd>
-                </div>
-              </div>
-            </div>
-
-            <div className="mt-6 pt-3 border-t border-white/[0.06] flex items-center justify-between">
-              <span className="text-[11px] font-mono text-zinc-500">
-                Press Esc or click outside to dismiss
-              </span>
-              <button
-                onClick={() => setIsShortcutsOpen(false)}
-                className="px-3.5 py-1.5 rounded-lg text-xs font-medium bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-white/[0.08] active:scale-95 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 min-h-[36px]"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { formatDate, parseTechStack } from "./format";
 import {
   aggregateMarketRows,
   canonicalizeSkill,
+  classifyJobRole,
   cleanBlueprintTechStack,
   dedupeProjects,
   isExcludedExperienceLevel,
@@ -12,6 +13,10 @@ import {
   isNonEngineeringSkill,
   isSeniorTitle,
   mergeSkillStatsRows,
+  normalizeJobSource,
+  rankMatchingJobs,
+  sanitizeExternalUrl,
+  type JobPostingItem,
   type MarketRole,
   type RawJobMarketRow,
   type RawSkillStatRow,
@@ -23,6 +28,7 @@ export {
   formatDate,
   parseTechStack,
   canonicalizeSkill,
+  type JobPostingItem,
   type MarketRole,
   type RoleBreakdownItem,
   type RoleSkillMetrics,
@@ -292,6 +298,109 @@ function extractSkillTokensFromRow(row: Record<string, unknown>): string[] {
   return tokens;
 }
 
+function collectCleanedRowSkills(row: Record<string, unknown>): string[] {
+  const seen = new Set<string>();
+  const cleaned: string[] = [];
+  for (const rawTok of extractSkillTokensFromRow(row)) {
+    const { canonical, lower } = canonicalizeSkill(rawTok);
+    if (!lower || isNonEngineeringSkill(canonical) || isGenericNoiseSkill(canonical) || seen.has(lower)) {
+      continue;
+    }
+    seen.add(lower);
+    cleaned.push(canonical);
+  }
+  return cleaned;
+}
+
+export async function getJuniorJobPostings(limit = 500): Promise<JobPostingItem[]> {
+  if (!turso) {
+    console.warn("[Turso] getJuniorJobPostings: Client is not configured. Missing TURSO_DATABASE_URL.");
+    return [];
+  }
+
+  const safeLimit = Math.max(1, Math.min(Math.floor(limit), 1000));
+
+  try {
+    const res = await turso.execute({
+      sql: `SELECT
+              j.id,
+              j.title,
+              j.company,
+              j.url,
+              j.location,
+              j.salary,
+              j.source,
+              j.min_salary,
+              j.max_salary,
+              j.currency,
+              j.posted_at,
+              j.created_at,
+              s.experience_level,
+              s.skill_name,
+              s.must_have_skills,
+              s.nice_to_have_skills,
+              s.frameworks,
+              s.databases,
+              s.cloud_infra,
+              s.tools
+            FROM jobs j
+            LEFT JOIN skills_extracted s ON j.id = s.job_id
+            WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))
+            ORDER BY COALESCE(j.posted_at, j.created_at) DESC, j.id DESC
+            LIMIT ?`,
+      args: [safeLimit],
+    });
+
+    const deduped = new Map<string, JobPostingItem>();
+    for (const row of res.rows) {
+      const id = String(row.id ?? "").trim();
+      const title = String(row.title ?? "").trim();
+      const company = String(row.company ?? "").trim();
+      const expLevel = row.experience_level != null ? String(row.experience_level).trim() : null;
+      if (!id || !title || !company) continue;
+      if (isExcludedExperienceLevel(expLevel)) continue;
+      if (isSeniorTitle(title) !== null) continue;
+
+      const rowSkills = collectCleanedRowSkills(row as Record<string, unknown>);
+      const existing = deduped.get(id);
+      if (!existing) {
+        const postedRaw = row.posted_at ?? row.created_at;
+        deduped.set(id, {
+          id,
+          title,
+          company,
+          url: sanitizeExternalUrl(row.url != null ? String(row.url) : null),
+          source: normalizeJobSource(row.source != null ? String(row.source) : null, id),
+          location: row.location != null && String(row.location).trim() ? String(row.location).trim() : null,
+          salaryText: row.salary != null && String(row.salary).trim() ? String(row.salary).trim() : null,
+          minSalary: row.min_salary != null && Number.isFinite(Number(row.min_salary)) ? Number(row.min_salary) : null,
+          maxSalary: row.max_salary != null && Number.isFinite(Number(row.max_salary)) ? Number(row.max_salary) : null,
+          currency: row.currency != null && String(row.currency).trim() ? String(row.currency).trim() : null,
+          postedAt: postedRaw != null && String(postedRaw).trim() ? String(postedRaw).trim() : null,
+          experienceLevel: expLevel,
+          role: classifyJobRole(title, rowSkills),
+          skills: rowSkills,
+        });
+      } else if (rowSkills.length > 0) {
+        const seenLower = new Set(existing.skills.map((s) => canonicalizeSkill(s).lower));
+        for (const s of rowSkills) {
+          const { lower } = canonicalizeSkill(s);
+          if (lower && !seenLower.has(lower)) {
+            seenLower.add(lower);
+            existing.skills.push(s);
+          }
+        }
+        existing.role = classifyJobRole(existing.title, existing.skills);
+      }
+    }
+
+    return Array.from(deduped.values());
+  } catch (err) {
+    console.error("[Turso] getJuniorJobPostings query failed:", err);
+    return [];
+  }
+}
+
 export async function getMarketAnalytics(): Promise<MarketAnalytics | null> {
   if (!turso) {
     console.warn("[Turso] getMarketAnalytics: Client is not configured. Missing TURSO_DATABASE_URL.");
@@ -452,6 +561,7 @@ export interface SkillGapBaseData {
   overallFrequency: Map<string, number>;
   salaryMap: Map<string, { avgSalary: number; sampleCount: number }>;
   allProjects: GeneratedProject[];
+  jobPostings: JobPostingItem[];
   timestamp: number;
 }
 
@@ -484,6 +594,7 @@ export async function getSkillGapBaseData(): Promise<SkillGapBaseData> {
           overallFrequency: new Map(),
           salaryMap: new Map(),
           allProjects: [],
+          jobPostings: [],
           timestamp: Date.now(),
         };
       }
@@ -491,7 +602,9 @@ export async function getSkillGapBaseData(): Promise<SkillGapBaseData> {
       const [skillsRes, blueprintsRes, compRes] = await Promise.allSettled([
         turso.execute(
           `SELECT s.job_id, s.skill_name, s.must_have_skills, s.nice_to_have_skills,
-                  s.frameworks, s.databases, s.cloud_infra, s.tools, s.experience_level, j.title AS job_title
+                  s.frameworks, s.databases, s.cloud_infra, s.tools, s.experience_level,
+                  j.title AS job_title, j.company, j.url, j.location, j.salary,
+                  j.source, j.min_salary, j.max_salary, j.currency, j.posted_at, j.created_at
            FROM skills_extracted s
            LEFT JOIN jobs j ON s.job_id = j.id
            WHERE (s.experience_level IS NULL OR LOWER(s.experience_level) NOT IN ('non-tech', 'senior', 'lead'))`
@@ -533,6 +646,7 @@ export async function getSkillGapBaseData(): Promise<SkillGapBaseData> {
       const jobSkillsMap = new Map<string, Set<string>>();
       const canonicalMap = new Map<string, string>();
       const overallFrequency = new Map<string, number>();
+      const jobMetaMap = new Map<string, Omit<JobPostingItem, "skills" | "role">>();
 
       for (const row of skillsRows) {
         if (isExcludedExperienceLevel(row.experience_level != null ? String(row.experience_level) : null)) {
@@ -541,41 +655,56 @@ export async function getSkillGapBaseData(): Promise<SkillGapBaseData> {
         if (isSeniorTitle(row.job_title != null ? String(row.job_title) : null) !== null) {
           continue;
         }
-        const jobId = String(row.job_id ?? row.id ?? "");
+        const jobId = String(row.job_id ?? row.id ?? "").trim();
         if (!jobId) continue;
 
-        const fields = [
-          row.skill_name,
-          row.skill,
-          row.must_have_skills,
-          row.nice_to_have_skills,
-          row.frameworks,
-          row.databases,
-          row.cloud_infra,
-          row.tools,
-        ];
-
         const jobSkillSet = jobSkillsMap.get(jobId) ?? new Set<string>();
-
-        for (const f of fields) {
-          if (!f) continue;
-          const tokens = parseTechStack(String(f));
-          for (const tok of tokens) {
-            const { canonical, lower } = canonicalizeSkill(tok);
-            if (!lower || isNonEngineeringSkill(canonical) || isGenericNoiseSkill(canonical)) {
-              continue;
-            }
-            if (!jobSkillSet.has(lower)) {
-              jobSkillSet.add(lower);
-              canonicalMap.set(lower, canonical);
-              overallFrequency.set(lower, (overallFrequency.get(lower) || 0) + 1);
-            }
+        const cleanedSkills = collectCleanedRowSkills(row as Record<string, unknown>);
+        for (const canonical of cleanedSkills) {
+          const lower = canonicalizeSkill(canonical).lower;
+          if (!lower) continue;
+          if (!jobSkillSet.has(lower)) {
+            jobSkillSet.add(lower);
+            canonicalMap.set(lower, canonical);
+            overallFrequency.set(lower, (overallFrequency.get(lower) || 0) + 1);
           }
         }
 
         if (jobSkillSet.size > 0) {
           jobSkillsMap.set(jobId, jobSkillSet);
+
+          const title = row.job_title != null ? String(row.job_title).trim() : "";
+          const company = row.company != null ? String(row.company).trim() : "";
+          if (title && company && !jobMetaMap.has(jobId)) {
+            const postedRaw = row.posted_at ?? row.created_at;
+            jobMetaMap.set(jobId, {
+              id: jobId,
+              title,
+              company,
+              url: sanitizeExternalUrl(row.url != null ? String(row.url) : null),
+              source: normalizeJobSource(row.source != null ? String(row.source) : null, jobId),
+              location: row.location != null && String(row.location).trim() ? String(row.location).trim() : null,
+              salaryText: row.salary != null && String(row.salary).trim() ? String(row.salary).trim() : null,
+              minSalary: row.min_salary != null && Number.isFinite(Number(row.min_salary)) ? Number(row.min_salary) : null,
+              maxSalary: row.max_salary != null && Number.isFinite(Number(row.max_salary)) ? Number(row.max_salary) : null,
+              currency: row.currency != null && String(row.currency).trim() ? String(row.currency).trim() : null,
+              postedAt: postedRaw != null && String(postedRaw).trim() ? String(postedRaw).trim() : null,
+              experienceLevel: row.experience_level != null ? String(row.experience_level).trim() : null,
+            });
+          }
         }
+      }
+
+      const jobPostings: JobPostingItem[] = [];
+      for (const [jobId, meta] of jobMetaMap.entries()) {
+        const lowerSet = jobSkillsMap.get(jobId);
+        if (!lowerSet || lowerSet.size === 0) continue;
+        const skills = Array.from(lowerSet).map((l) => canonicalMap.get(l) || l);
+        jobPostings.push({
+          ...meta,
+          role: classifyJobRole(meta.title, skills),
+          skills,
+        });
       }
 
       const baseData: SkillGapBaseData = {
@@ -584,6 +713,7 @@ export async function getSkillGapBaseData(): Promise<SkillGapBaseData> {
         overallFrequency,
         salaryMap,
         allProjects,
+        jobPostings,
         timestamp: Date.now(),
       };
 
@@ -617,11 +747,12 @@ export async function calculateSkillGap(userSkills: string[] = []): Promise<Skil
       coverageRate: 0,
       recommendedSkills: [],
       relevantBlueprints: [],
+      matchedJobs: [],
       popularSuggestions: fallbackSuggestions,
     };
   }
 
-  const { jobSkillsMap, canonicalMap, overallFrequency, salaryMap, allProjects } =
+  const { jobSkillsMap, canonicalMap, overallFrequency, salaryMap, allProjects, jobPostings } =
     await getSkillGapBaseData();
 
   const totalTechJobs = jobSkillsMap.size;
@@ -756,6 +887,8 @@ export async function calculateSkillGap(userSkills: string[] = []): Promise<Skil
       .filter((name) => !isNonEngineeringSkill(name) && !isGenericNoiseSkill(name))
       .slice(0, 16);
 
+    const matchedJobs = userLowerSet.size > 0 ? rankMatchingJobs(jobPostings, userSkills, 6) : [];
+
     return {
       userSkills,
       totalTechJobs,
@@ -763,6 +896,7 @@ export async function calculateSkillGap(userSkills: string[] = []): Promise<Skil
       coverageRate,
       recommendedSkills,
       relevantBlueprints,
+      matchedJobs,
       popularSuggestions: popularSuggestions.length > 0 ? popularSuggestions : fallbackSuggestions,
     };
 }
