@@ -4,6 +4,8 @@
 :root {
   --background: #08080a;
   --foreground: #f4f4f5;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
 }
 
 @theme inline {
@@ -140,7 +142,58 @@ body {
   padding: 1px;
 }
 
+@keyframes intro-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes intro-hud-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.intro-orbit-cw {
+  animation: intro-orbit-spin 18s linear infinite;
+}
+
+.intro-orbit-ccw {
+  animation: intro-orbit-spin 12s linear infinite reverse;
+}
+
+.intro-hud-enter {
+  animation: intro-hud-enter 420ms var(--ease-out) both;
+}
+
+.intro-curtain-top,
+.intro-curtain-bottom {
+  transform: translate3d(0, 0, 0);
+  transition: transform 720ms var(--ease-in-out);
+  will-change: transform;
+}
+
+.intro-curtain-top-open {
+  transform: translate3d(0, -102%, 0);
+}
+
+.intro-curtain-bottom-open {
+  transform: translate3d(0, 102%, 0);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .intro-curtain-root {
+    display: none !important;
+  }
+
   *,
   ::before,
   ::after {
@@ -173,6 +226,7 @@ body {
   footer,
   canvas,
   [data-custom-cursor],
+  [data-intro-curtain],
   .print\:hidden {
     display: none !important;
   }

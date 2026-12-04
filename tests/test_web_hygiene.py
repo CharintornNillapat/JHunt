@@ -1955,5 +1955,83 @@ class TestTask716MarqueeRemovalAndGpuSmoothnessHygiene(unittest.TestCase):
         self.assertIn("opacity-0 translate-y-3.5 will-change-[opacity,transform]", reveal)
 
 
+INTRO_CURTAIN_FILE = WEB_SRC / "components" / "IntroCurtain.tsx"
+
+
+class TestTask717OrbitalSplitCurtainIntroHygiene(unittest.TestCase):
+    def test_intro_curtain_exists_and_mounted_once_in_root_layout(self):
+        self.assertTrue(INTRO_CURTAIN_FILE.exists())
+        layout = LAYOUT_FILE.read_text(encoding="utf-8")
+        self.assertIn("IntroCurtain", layout)
+        self.assertIn("<IntroCurtain", layout)
+        home = HOME_PAGE_FILE.read_text(encoding="utf-8")
+        self.assertNotIn("IntroCurtain", home)
+
+    def test_intro_curtain_uses_composite_only_refs_and_zero_blur_or_scale_zero(self):
+        self.assertTrue(INTRO_CURTAIN_FILE.exists())
+        content = INTRO_CURTAIN_FILE.read_text(encoding="utf-8")
+        for needle in (
+            '"use client"',
+            "counterRef",
+            "seamRef",
+            "textContent",
+            "scaleX(",
+            "13.75",
+            "100.50",
+            "JHUNT",
+        ):
+            self.assertIn(needle, content)
+        for forbidden in ("backdrop-blur", "transition-all", "scale(0)", "scale-0"):
+            self.assertNotIn(forbidden, content)
+
+    def test_intro_curtain_dispatches_webgl_pulse_and_unmounts_cleanly(self):
+        self.assertTrue(INTRO_CURTAIN_FILE.exists())
+        content = INTRO_CURTAIN_FILE.read_text(encoding="utf-8")
+        for needle in (
+            "dispatchWebGLPulse",
+            "intensity: 1.0",
+            "return null",
+            "cancelAnimationFrame",
+            "clearTimeout",
+            "pointer-events-none",
+        ):
+            self.assertIn(needle, content)
+
+    def test_intro_curtain_supports_reduced_motion_escape_skip_and_print_hidden(self):
+        self.assertTrue(INTRO_CURTAIN_FILE.exists())
+        content = INTRO_CURTAIN_FILE.read_text(encoding="utf-8")
+        for needle in (
+            "prefers-reduced-motion: reduce",
+            '"Escape"',
+            "Skip",
+            "min-h-[44px]",
+            "z-[80]",
+            "print:hidden",
+        ):
+            self.assertIn(needle, content)
+
+    def test_globals_css_defines_studio_easing_split_curtain_and_reduced_motion_hide(self):
+        css = GLOBALS_CSS_FILE.read_text(encoding="utf-8")
+        for needle in (
+            "--ease-out: cubic-bezier(0.23, 1, 0.32, 1);",
+            "--ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);",
+            "translate3d(0, -102%, 0)",
+            "translate3d(0, 102%, 0)",
+        ):
+            self.assertIn(needle, css)
+        reduced_match = re.search(
+            r"@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}",
+            css,
+        )
+        self.assertIsNotNone(reduced_match, "Missing @media (prefers-reduced-motion: reduce) block")
+        self.assertIn(".intro-curtain-root", reduced_match.group(1))
+        print_match = re.search(
+            r"@media\s+print\s*\{([\s\S]*)\}",
+            css,
+        )
+        self.assertIsNotNone(print_match, "Missing @media print block")
+        self.assertIn("[data-intro-curtain]", print_match.group(1))
+
+
 if __name__ == "__main__":
     unittest.main()
